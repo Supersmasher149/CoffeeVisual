@@ -1,0 +1,14 @@
+[package]
+name = "coffee_visual"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = "0.18.1"
+
+# Faster iteration: optimize dependencies even in dev builds
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
