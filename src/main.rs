@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+mod bag;
 mod bean;
 mod roaster;
 
@@ -13,6 +14,7 @@ fn main() {
             ..default()
         }))
         .add_plugins(roaster::RoasterPlugin)
+        .add_plugins(bag::BagPlugin)
         .add_systems(Startup, setup)
         .add_systems(Update, rotate)
         .run();
