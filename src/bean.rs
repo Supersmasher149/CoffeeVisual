@@ -143,6 +143,9 @@ mod tests {
             .zip(nor)
             .filter(|(p, n)| Vec3::from(**p).dot(Vec3::from(**n)) > 0.0)
             .count();
-        assert!(outward as f32 / pos.len() as f32 > 0.95, "winding is inverted");
+        assert!(
+            outward as f32 / pos.len() as f32 > 0.95,
+            "winding is inverted"
+        );
     }
 }

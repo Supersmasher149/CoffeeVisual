@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 
 mod bean;
+mod roaster;
 
 fn main() {
     App::new()
@@ -11,6 +12,7 @@ fn main() {
             }),
             ..default()
         }))
+        .add_plugins(roaster::RoasterPlugin)
         .add_systems(Startup, setup)
         .add_systems(Update, rotate)
         .run();
@@ -25,6 +27,8 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     commands.spawn((
+        // The bean is ~2 units long; shrink it to ~0.3 m and park it beside the roaster.
+        Transform::from_xyz(-1.4, 0.07, 1.0).with_scale(Vec3::splat(0.15)),
         Mesh3d(meshes.add(bean::coffee_bean_mesh(96, 64))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgb(0.36, 0.2, 0.1),
@@ -33,17 +37,6 @@ fn setup(
             ..default()
         })),
         Spin,
-    ));
-    commands.spawn((
-        PointLight {
-            shadows_enabled: true,
-            ..default()
-        },
-        Transform::from_xyz(4.0, 8.0, 4.0),
-    ));
-    commands.spawn((
-        Camera3d::default(),
-        Transform::from_xyz(-1.5, 3.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }
 
