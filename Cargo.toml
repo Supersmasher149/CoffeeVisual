@@ -17,3 +17,6 @@ opt-level = 3
 [features]
 # Optional: avian3d as a second physics backend (COFFEEVISUAL_PHYSICS=engine).
 physics-engine = ["dep:avian3d"]
+
+[dev-dependencies]
+ttf-parser = "0.25"

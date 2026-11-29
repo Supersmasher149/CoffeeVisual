@@ -731,7 +731,12 @@ struct Swatch;
 #[derive(Component)]
 struct CycleHelp;
 
-fn spawn_ui(mut commands: Commands) {
+/// Fira Mono Medium (SIL OFL, licence beside it). Bevy's built-in default font
+/// is a subset of it without the degree sign, so the readout embeds the full one.
+const READOUT_FONT: &[u8] = include_bytes!("../../assets/fonts/FiraMono-Medium.ttf");
+
+fn spawn_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
+    let readout_font = fonts.add(Font::try_from_bytes(READOUT_FONT.to_vec()).expect("valid font"));
     let font = |size| TextFont {
         font_size: size,
         ..default()
@@ -753,7 +758,11 @@ fn spawn_ui(mut commands: Commands) {
             p.spawn((
                 ReadoutText,
                 Text::new(""),
-                font(20.0),
+                TextFont {
+                    font: readout_font,
+                    font_size: 20.0,
+                    ..default()
+                },
                 TextColor(Color::srgb(0.6, 1.0, 0.7)),
                 Pickable::IGNORE,
             ));
@@ -806,7 +815,7 @@ fn update_ui(
     };
     for mut t in &mut text {
         t.0 = format!(
-            "ROAST CYCLE\nPhase   {}\nTimer   {}\nBean T  {:>3.0} C\n{crack}",
+            "ROAST CYCLE\nPhase   {}\nTimer   {}\nBean T  {:>3.0} °C\n{crack}",
             cycle.phase.name(),
             format_clock(cycle.roast_clock()),
             cycle.temperature(),
@@ -1073,6 +1082,14 @@ impl Plugin for CyclePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readout_font_has_degree_sign() {
+        assert!(Font::try_from_bytes(READOUT_FONT.to_vec()).is_ok());
+        let face = ttf_parser::Face::parse(READOUT_FONT, 0).expect("font parses");
+        assert!(face.glyph_index('°').is_some(), "no glyph for U+00B0");
+        assert!(face.glyph_index('C').is_some());
+    }
 
     fn run_to_end(c: &mut RoastCycle) -> Vec<RoastPhase> {
         let mut seen = vec![c.phase];
