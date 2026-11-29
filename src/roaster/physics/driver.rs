@@ -19,7 +19,7 @@ pub const HOPPER_GRAVITY: f32 = 9.81;
 const SINK: f32 = 0.0025;
 /// Fixed step used to settle the starting pile.
 const SETTLE_DT: f32 = 1.0 / 64.0;
-const SETTLE_STEPS: usize = 120;
+const SETTLE_STEPS: usize = 90;
 /// Most beans that enter the pan in one fixed step (the pour's own rate).
 const MAX_POUR_PER_STEP: usize = (POUR_RATE / 64.0) as usize + 3;
 /// A pose that jumps further than this in one tick is a teleport.
@@ -93,11 +93,16 @@ impl Driver {
             hopper.activate(i, p, Vec3::ZERO, Vec3::ZERO, Quat::from_rotation_y(y));
         }
         hopper.step(SETTLE_DT, 0.0);
+        let mut used = 1;
         for _ in 0..SETTLE_STEPS {
             if hopper.awake() == 0 {
                 break;
             }
             hopper.step(SETTLE_DT, 0.0);
+            used += 1;
+        }
+        if std::env::var_os("COFFEEVISUAL_SETTLE_LOG").is_some() {
+            println!("SETTLE steps={used} awake={}", hopper.awake());
         }
         let rest: Vec<(Vec3, Quat)> = (0..n).map(|i| (hopper.pos[i], hopper.rot[i])).collect();
         for (i, &(p, q)) in rest.iter().enumerate() {

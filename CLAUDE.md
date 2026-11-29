@@ -33,7 +33,7 @@ The app follows Bevy's ECS pattern. `src/main.rs` builds the `App` with `Default
   - `mod.rs`: `spawn_roaster` turns the specs into entities (`Name`, `ChildOf`). Moving parts are named pivot nodes tagged with marker components: `Agitator`, `Drum`, `HopperGate`, `DischargeGate`, `Trier`, `ConsoleButton(1..=3)`. To make a part movable, give its spec a pivot node and add its name to the match in `spawn_roaster`.
   - `demo.rs` (`DemoPlugin`): floor, lights and a hand-written orbit camera (`OrbitCamera`).
   - `controls.rs` (`ControlsPlugin`): `RoasterControls` (resource, the commanded state: hopper gate, discharge gate, trier, drum and agitator motors) and `RoasterCommand` (message that changes it: five toggles, `EmergencyStop`, `Reset`). This is the single control interface. Input, mouse picking and the cycle all send commands; systems ease the parts toward the commanded state. Nothing else should move parts directly. It also draws the help overlay and lit console buttons.
-  - `cycle.rs` (`CyclePlugin`): the `RoastPhase` state machine (Idle, Preheat, Charge, Roast, Drop, Cool, Done) in the `RoastCycle` resource. It drives the machine only by sending `RoasterCommand`s and reading `RoasterControls`. It also owns the beans (one shared mesh, a small material pool, scripted kinematic paths, no physics), the temperature and timer readout, and the env switches below. Demo speed is `TIME_SCALE` = 12 simulated seconds per real second, and temperatures are for looks only.
+  - `cycle.rs` (`CyclePlugin`): the `RoastPhase` state machine (Idle, Preheat, Charge, Roast, Drop, Cool, Done) in the `RoastCycle` resource. It drives the machine only by sending `RoasterCommand`s and reading `RoasterControls`. It also owns the beans (one shared mesh, a small material pool, the scripted kinematic paths used when physics is `off`), the temperature and timer readout, and the env switches below. Demo speed is `TIME_SCALE` = 12 simulated seconds per real second, and temperatures are for looks only.
 
 Roaster part sizes are artistic estimates tuned to fit within the seller-reported envelope (X 1.0668, Y 1.9558, Z 1.9304 m for the roaster, cyclone excluded; the cyclone is checked against its own listing size). The tests enforce this, so re-run them after changing dimensions in `parts.rs`.
 
@@ -52,33 +52,39 @@ All are read at startup (`cycle.rs`, except `COFFEEVISUAL_SHOTS` in `demo.rs`).
 
 - `COFFEEVISUAL_BEANS=<n>`: bean count. Default 3,000; unset, invalid or 0 falls back to the default; values above 200,000 are clamped. The hopper pile height scales with the count.
 - `COFFEEVISUAL_BENCH=<seconds>`: benchmark mode. Starts the cycle, holds one busy phase (`COFFEEVISUAL_BENCH_PHASE=cool` (default), `charge` or `drop`), turns vsync off, skips 60 warm-up frames, prints a `BENCH_TICK` line every second and one `BENCH_SUMMARY` line (avg fps, 1%-low fps, frame ms, bean animation ms), then exits.
-- `COFFEEVISUAL_PHYSICS=off|custom|engine`: experimental real physics for the beans (see "Bean physics experiment" below). Default `off` keeps the scripted beans exactly. `engine` needs `--features physics-engine`, otherwise it falls back to `off` with a warning.
+- `COFFEEVISUAL_PHYSICS=custom|off|engine`: bean model (see "Bean physics" below). Default (unset or unrecognised) is `custom`, simulated beans. `off` gives the old scripted beans exactly. `engine` needs `--features physics-engine`, otherwise it falls back to `custom` with a warning. Above 8,000 beans `custom` switches itself to `off` with a warning (the funnel cannot hold more).
 - `COFFEEVISUAL_RECORD=<dir>`: runs one full cycle at a fixed 15 fps of virtual time, saves every frame as `<dir>/fNNNNN.png`, then exits.
 - `COFFEEVISUAL_SHOTS=<dir>`: saves a screenshot of each standard view into `<dir>` and exits.
 - `COFFEEVISUAL_RECORD_PHASE=drop|cool|charge`, `COFFEEVISUAL_RECORD_SECS=<n>`, `COFFEEVISUAL_RECORD_FPS=<n>` (with `COFFEEVISUAL_RECORD`): clip mode. Starts in that phase with a close-up of the cooling pan in a small window, records `n` seconds, exits.
 
-## Bean physics experiment
+## Bean physics
 
-Behind `COFFEEVISUAL_PHYSICS`; the scripted beans stay the default. With a mode on, the beans are simulated from the moment they leave the discharge door (Drop) through Cool and Done; every other phase keeps the scripted poses (Roast stays hidden). `cycle.rs` still owns bean colour and the bean entities; during simulated phases `animate_beans` only recolours and `physics/` poses and shows them. `src/roaster/physics/`:
+On by default (`COFFEEVISUAL_PHYSICS=custom`); `off` keeps the scripted beans. `cycle.rs` still owns bean colour and the bean entities; in simulated phases `animate_beans` only recolours and `physics/` poses and shows them. Roast hides the beans (they are in the drum). `src/roaster/physics/`:
 
-- `custom` (`sim.rs`, `grid.rs`, `geometry.rs`): no extra crates. Each bean is a sphere (r about 9 mm, +-8%), position-based dynamics, 4 sub-steps of 2 projection rounds in `FixedUpdate` (64 Hz), uniform counting-sort grid for bean-bean contacts, restitution, position-level Coulomb friction, sleeping. Analytic colliders in the pan frame: floor, wall cylinder, hub cylinder, dome sphere and the agitator's two bars and four blades as oriented boxes driven by `AgitatorAngle`. `geometry.rs` and `grid.rs` are pure and unit-tested. The Charge/hopper phase is not simulated.
-- `engine` (`engine.rs`, feature `physics-engine`, avian3d 0.6.1, the newest release for Bevy 0.18; 0.7 needs Bevy 0.19): same pour, same pan as static colliders plus one kinematic agitator body; beans are dynamic sphere bodies spawned as they leave the door and the visible beans copy their transforms. Building it compiles avian3d (about 4 GB more in `target/`).
-- Both share `door_state` (a 12-column lattice at the door so a 700 beans/s pour does not overlap itself) and print a `PHYS_TICK` stability line each second in bench mode (beans below the floor, outside the wall, inside an arm, max speed). `BENCH_SUMMARY` gains `physics_ms` (per rendered frame).
-- Physics modes cap `Time<Virtual>` catch-up at 100 ms so a slow simulation slows down instead of spiralling.
+- `custom`, no extra crates: each bean is a sphere (r about 9 mm, +-8%), position-based dynamics, 4 sub-steps of 2 projection rounds in `FixedUpdate` (64 Hz), uniform counting-sort grid, restitution, position-level Coulomb friction, sleeping (a sleeper wakes when a neighbour within 3 mm moves, or a moving part touches it). The contact pair list is built once per sub-step from the grid (13 forward neighbour cells), then the rounds walk only that list.
+  - `sim.rs`: generic `Sim<S: Scene>`. A `Scene` is the vessel: fixed contacts, one moving part driven by one number, an exit, an audit for the stability report. `pan.rs` (`PanScene`: floor, wall, hub, dome, agitator bars and blades as boxes) and `hopper.rs` (`HopperScene`: the funnel's real inner lathe profile from `parts.rs`, a neck below the throat, the sliding gate plate).
+  - `hopper.rs`: beans keep half a bean length (13.75 mm) from the funnel wall whatever their orientation, so none pokes through; a bean found outside is pushed back in. The bean radius shrinks with the count so the lattice pile fits (about 6 mm at 3,000). Beans below y 1.515 have dropped into the drum and are deactivated. The gate plate follows the real `HopperGate` joint.
+  - `driver.rs`: `Driver`, plain data (no ECS, headless-testable). Picks the scene from the phase (Idle/Preheat/Charge hopper, Drop/Cool/Done pan, Roast hidden), pours beans from the discharge door, settles the starting pile at startup (about 1 s at 3,000) and keeps it as the reset state. Publishes world poses plus the previous tick's, and `pose_at(i, alpha)` interpolates (Update draws with `Time<Fixed>::overstep_fraction`; teleports are not blended).
+  - Reset: Esc (any time), Backspace while Idle, entering Idle (after Done or abort) and a restarting Charge put every bean back on the settled pile. After an abort the gate is ignored until seen shut.
+  - `geometry.rs`, `grid.rs` are pure and unit-tested.
+- `engine` (`engine.rs`, feature `physics-engine`, avian3d 0.6.1, the newest release for Bevy 0.18): drop and cool only, as before. Building it compiles avian3d (about 4 GB more in `target/`). Untouched by the default change.
+- `door_state` (a 12-column lattice at the door so a 700 beans/s pour does not overlap itself) is shared; bench mode prints a `PHYS_TICK` stability line each second (beans below the floor/gate, outside the wall, inside a moving part, max speed). `BENCH_SUMMARY` has `physics_ms` (per rendered frame).
+- Physics caps `Time<Virtual>` catch-up at 100 ms so a slow simulation slows down instead of spiralling.
 
 ## Performance
 
-Stress test on an M1 Pro, busiest phase (Cool), avg / 1%-low fps:
+M1 Pro, 20 s benches, default physics (`custom`), avg fps / 1%-low fps / physics ms per frame:
 
-| Beans | avg fps | 1%-low fps |
-|-------|---------|------------|
-| 300 | 274 | 126 |
-| 3,000 | 194 | 76 |
-| 5,000 | 159 | 61 |
-| 20,000 | 66 | 23 |
-| 100,000 | 14 | 2.9 |
+| Beans | Phase | avg fps | 1%-low | physics ms |
+|-------|-------|---------|--------|------------|
+| 3,000 | Charge | 228 | 83 | 0.9 |
+| 3,000 | Drop | 212 | 89 | 1.2 |
+| 3,000 | Cool | 175 | 71 | 2.2 |
+| 5,000 | Charge | 195 | 40 | 1.8 |
+| 5,000 | Drop | 204 | 76 | 1.4 |
+| 5,000 | Cool | 108 | 62 | 6.1 |
 
-Peak memory stayed under 800 MB. The GPU is the bottleneck; the CPU-side bean animation is tiny. About 5,000 beans is the ceiling for a smooth 60 fps, which is why the default is 3,000. Reproduce with `COFFEEVISUAL_BEANS=5000 COFFEEVISUAL_BENCH=20 cargo run`.
+Scripted (`off`), 3,000 beans, Cool: 194 / 77. Before the speed-up, 5,000 beans in Cool were 15 fps with 63 ms of physics. About 5,000 beans is the ceiling for a smooth 60 fps. Reproduce with `COFFEEVISUAL_BEANS=5000 COFFEEVISUAL_BENCH=20 cargo run` (add `COFFEEVISUAL_BENCH_PHASE=charge|drop`). Peak memory stays under 800 MB. The 5,000-bean Charge 1%-low is dominated by the bench's own 6 s restart of the phase (the pile is refilled), not by a real cycle.
 
 ## Testing
 
@@ -88,6 +94,7 @@ Tests live in the modules next to the code (`cargo test`, or `cargo test roaster
 - The envelope: the roaster matches the seller dimensions and sits on the floor; the cyclone matches its listing.
 - No floating parts: every part's bounding box connects to the rest, and parents come before children with all named pivots present.
 - Controls: command semantics (toggles, emergency stop, reset) and damped-motion behaviour.
+- Physics: hopper pile inside the funnel through Charge (300 and 3,000 beans), no leaks in Drop/Cool, mid-pour skip, interpolation between states, abort/reset back to the start, a second roast, grid pair search vs brute force.
 - Cycle: phase order and transitions, abort, the temperature curve, the cycle driving the machine only through commands, beans staying inside the pan and above the floor, the hopper pile staying inside the funnel (including while draining), and bean-count parsing.
 
 ## Gotchas
