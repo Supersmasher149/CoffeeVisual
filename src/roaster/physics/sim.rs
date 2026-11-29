@@ -12,9 +12,74 @@ use super::geometry::*;
 use super::grid::Grid;
 use bevy::prelude::*;
 
+/// Contacts found for one bean: each is a push-out `Contact` and the velocity
+/// of the collider at that point (zero for fixed parts).
+pub struct Hits {
+    pub items: [(Contact, Vec3); 8],
+    pub n: usize,
+}
+
+impl Hits {
+    pub fn new() -> Self {
+        let blank = Contact {
+            normal: Vec3::Y,
+            depth: 0.0,
+        };
+        Self {
+            items: [(blank, Vec3::ZERO); 8],
+            n: 0,
+        }
+    }
+    pub fn push(&mut self, c: Option<Contact>, vc: Vec3) {
+        if let Some(c) = c
+            && self.n < self.items.len()
+        {
+            self.items[self.n] = (c, vc);
+            self.n += 1;
+        }
+    }
+    pub fn as_slice(&self) -> &[(Contact, Vec3)] {
+        &self.items[..self.n]
+    }
+}
+
+/// Where a bean is relative to the vessel it lives in (for the stability
+/// report).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Audit {
+    /// Centre more than half a radius under the floor / gate.
+    pub below_floor: bool,
+    /// Centre outside the wall.
+    pub outside_wall: bool,
+    /// Centre inside a moving part (arm, blade, gate plate).
+    pub in_moving: bool,
+}
+
+/// The vessel a [`Sim`] fills: fixed walls and floor, plus one moving part
+/// driven by a single number (the agitator's angle, the gate's slide).
+pub trait Scene {
+    fn gravity(&self) -> f32 {
+        9.81
+    }
+    /// Box that holds the spatial grid (points outside are clamped into it).
+    fn bounds(&self) -> (Vec3, Vec3);
+    /// Current value of the moving part's driver; NaN before the first move.
+    fn value(&self) -> f32;
+    /// Moves the part to `u` over `dt` seconds (the first call just jumps).
+    fn move_to(&mut self, u: f32, dt: f32);
+    /// Beans above this height cannot touch the moving part.
+    fn moving_top(&self) -> f32;
+    fn static_contacts(&self, p: Vec3, r: f32, out: &mut Hits);
+    fn moving_contacts(&self, p: Vec3, r: f32, out: &mut Hits);
+    /// A bean here has left the vessel for good (it is then deactivated).
+    fn exits(&self, _p: Vec3) -> bool {
+        false
+    }
+    fn audit(&self, p: Vec3, r: f32) -> Audit;
+}
+
 pub const SUBSTEPS: usize = 4;
 pub const ITERS: usize = 2;
-const GRAVITY: f32 = 9.81;
 /// Linear air/bulk damping (1/s).
 const DAMPING: f32 = 0.25;
 const REST_COLLIDER: f32 = 0.35;
@@ -25,7 +90,11 @@ const MU_BEAN: f32 = 0.5;
 const MU_COLLIDER: f32 = 0.6;
 /// Largest single position correction, to keep fresh overlaps gentle.
 const MAX_PUSH: f32 = 0.0025;
+/// Pairs this close (beyond touching) are kept in the contact list.
+const PAIR_MARGIN: f32 = 0.003;
 const MAX_SPEED: f32 = 6.0;
+/// How far from a moving part a sleeper is still woken by it.
+const WAKE_MARGIN: f32 = 0.002;
 const SLEEP_SPEED: f32 = 0.03;
 const SLEEP_SUBSTEPS: u16 = 40;
 const WAKE_SPEED: f32 = 0.12;
@@ -34,7 +103,8 @@ pub const INACTIVE: u8 = 0;
 pub const AWAKE: u8 = 1;
 pub const ASLEEP: u8 = 2;
 
-pub struct Sim {
+pub struct Sim<S: Scene> {
+    pub scene: S,
     pub pos: Vec<Vec3>,
     prev: Vec<Vec3>,
     pub vel: Vec<Vec3>,
@@ -49,11 +119,11 @@ pub struct Sim {
     imp_vc: Vec<Vec3>,
     pair_hits: Vec<(u32, u32, Vec3, f32)>,
     grid: Grid,
-    scratch: Vec<u32>,
-    boxes: [Obb; 6],
-    pub phi: f32,
-    omega: f32,
+    /// Bean pairs close enough to touch this sub-step (at least one awake).
+    pairs: Vec<(u32, u32)>,
     pub time: f32,
+    /// Beans that left through the scene's exit since the last reset.
+    pub exited: usize,
 }
 
 /// Health numbers for the stability checks.
@@ -72,14 +142,17 @@ pub struct Report {
     pub kinetic: f32,
 }
 
-impl Sim {
-    pub fn new(n: usize, radius: impl Fn(usize) -> f32) -> Self {
-        let cell = 2.0 * BEAN_R_MAX;
+impl<S: Scene> Sim<S> {
+    pub fn new(scene: S, n: usize, radius: impl Fn(usize) -> f32) -> Self {
+        let radius: Vec<f32> = (0..n).map(radius).collect();
+        let cell = 2.0 * radius.iter().copied().fold(0.0, f32::max).max(0.002);
+        let (lo, hi) = scene.bounds();
         Self {
+            scene,
             pos: vec![Vec3::ZERO; n],
             prev: vec![Vec3::ZERO; n],
             vel: vec![Vec3::ZERO; n],
-            radius: (0..n).map(radius).collect(),
+            radius,
             state: vec![INACTIVE; n],
             still: vec![0; n],
             rot: vec![Quat::IDENTITY; n],
@@ -89,16 +162,10 @@ impl Sim {
             imp_vn: vec![0.0; n],
             imp_vc: vec![Vec3::ZERO; n],
             pair_hits: Vec::new(),
-            grid: Grid::new(
-                Vec3::new(-0.5, FLOOR_Y - 0.03, -0.5),
-                Vec3::new(0.5, CEILING_Y, 0.5),
-                cell,
-            ),
-            scratch: Vec::new(),
-            boxes: agitator_boxes(0.0),
-            phi: f32::NAN,
-            omega: 0.0,
+            grid: Grid::new(lo, hi, cell),
+            pairs: Vec::new(),
             time: 0.0,
+            exited: 0,
         }
     }
 
@@ -120,17 +187,28 @@ impl Sim {
         self.still[i] = 0;
     }
 
-    /// Advances by `dt` seconds with the agitator moving to angle `phi`.
-    pub fn step(&mut self, dt: f32, phi: f32) {
-        if self.phi.is_nan() {
-            self.phi = phi;
-        }
+    /// Puts bean `i` at rest at `pos` (asleep, no velocity).
+    pub fn rest(&mut self, i: usize, pos: Vec3, rot: Quat) {
+        self.activate(i, pos, Vec3::ZERO, Vec3::ZERO, rot);
+        self.state[i] = ASLEEP;
+    }
+
+    /// Number of beans currently awake.
+    pub fn awake(&self) -> usize {
+        self.state.iter().filter(|&&s| s == AWAKE).count()
+    }
+
+    /// Advances by `dt` seconds with the moving part driven to `u` (the
+    /// agitator's angle, the gate's slide).
+    pub fn step(&mut self, dt: f32, u: f32) {
         let sub = dt / SUBSTEPS as f32;
-        let dphi = (phi - self.phi) / SUBSTEPS as f32;
-        self.omega = dphi / sub;
-        for _ in 0..SUBSTEPS {
-            self.phi += dphi;
-            self.boxes = agitator_boxes(self.phi);
+        if self.scene.value().is_nan() {
+            self.scene.move_to(u, sub);
+        }
+        let u0 = self.scene.value();
+        for k in 1..=SUBSTEPS {
+            self.scene
+                .move_to(u0 + (u - u0) * k as f32 / SUBSTEPS as f32, sub);
             self.substep(sub);
         }
         self.update_visuals(dt);
@@ -139,11 +217,12 @@ impl Sim {
 
     fn substep(&mut self, dt: f32) {
         let n = self.count();
+        let g = self.scene.gravity();
         for i in 0..n {
             match self.state[i] {
                 AWAKE => {
                     let v = &mut self.vel[i];
-                    v.y -= GRAVITY * dt;
+                    v.y -= g * dt;
                     *v *= 1.0 - DAMPING * dt;
                     self.prev[i] = self.pos[i];
                     self.pos[i] += *v * dt;
@@ -157,8 +236,9 @@ impl Sim {
         self.pair_hits.clear();
         let state = &self.state;
         self.grid.rebuild(&self.pos, |i| state[i] != INACTIVE);
+        self.find_pairs(dt);
         for it in 0..ITERS {
-            self.solve_pairs(it == 0, dt);
+            self.solve_pairs(it == 0);
             // The pan is a hard limit: it is projected last so that crowding
             // against the arms can never push a bean through the wall.
             self.solve_colliders(it == 0, dt, true);
@@ -173,28 +253,50 @@ impl Sim {
         self.prev[i] = self.pos[i];
     }
 
-    fn solve_pairs(&mut self, first: bool, dt: f32) {
-        let mut near = std::mem::take(&mut self.scratch);
-        for i in 0..self.count() {
-            if self.state[i] == INACTIVE {
-                continue;
+    /// Lists the pairs that overlap or nearly do, once per sub-step, so the
+    /// projection rounds only walk real contacts instead of every neighbour
+    /// the grid offers.
+    fn find_pairs(&mut self, dt: f32) {
+        let mut pairs = std::mem::take(&mut self.pairs);
+        pairs.clear();
+        let mut woken: Vec<u32> = Vec::new();
+        let (pos, prev, radius, state) = (&self.pos, &self.prev, &self.radius, &self.state);
+        let wake_step = WAKE_SPEED * dt;
+        self.grid.for_each_pair(|a, b| {
+            let (i, j) = (a as usize, b as usize);
+            let (si, sj) = (state[i], state[j]);
+            if si == ASLEEP && sj == ASLEEP {
+                return;
             }
-            near.clear();
-            self.grid.for_each_near(self.pos[i], |j| {
-                if j as usize > i {
-                    near.push(j);
-                }
-            });
-            for &j in &near {
-                self.pair(i, j as usize, first, dt);
+            let reach = radius[i] + radius[j] + PAIR_MARGIN;
+            if pos[i].distance_squared(pos[j]) >= reach * reach {
+                return;
             }
+            // A sleeper wakes as soon as a close neighbour is really moving,
+            // so a pile never hangs in the air when its support falls away.
+            if si == ASLEEP && (pos[j] - prev[j]).length_squared() > wake_step * wake_step {
+                woken.push(a);
+            } else if sj == ASLEEP && (pos[i] - prev[i]).length_squared() > wake_step * wake_step {
+                woken.push(b);
+            }
+            pairs.push((a, b));
+        });
+        for i in woken {
+            self.wake(i as usize);
         }
-        self.scratch = near;
+        self.pairs = pairs;
     }
 
-    fn pair(&mut self, i: usize, j: usize, first: bool, dt: f32) {
-        let (si, sj) = (self.state[i], self.state[j]);
-        if si == ASLEEP && sj == ASLEEP {
+    fn solve_pairs(&mut self, first: bool) {
+        let pairs = std::mem::take(&mut self.pairs);
+        for &(i, j) in &pairs {
+            self.pair(i as usize, j as usize, first);
+        }
+        self.pairs = pairs;
+    }
+
+    fn pair(&mut self, i: usize, j: usize, first: bool) {
+        if self.state[i] == ASLEEP && self.state[j] == ASLEEP {
             return;
         }
         let d = self.pos[i] - self.pos[j];
@@ -202,13 +304,6 @@ impl Sim {
         let d2 = d.length_squared();
         if d2 >= min * min {
             return;
-        }
-        // A fast bean touching a sleeper wakes it.
-        if si == ASLEEP || sj == ASLEEP {
-            let (sleeper, other) = if si == ASLEEP { (i, j) } else { (j, i) };
-            if (self.pos[other] - self.prev[other]).length() > WAKE_SPEED * dt {
-                self.wake(sleeper);
-            }
         }
         let (wi, wj) = (
             if self.state[i] == ASLEEP { 0.0 } else { 1.0 },
@@ -239,34 +334,44 @@ impl Sim {
         }
     }
 
-    fn solve_colliders(&mut self, first: bool, dt: f32, arms: bool) {
-        let arm_top = FLOOR_Y + 0.036 + 0.007 + BEAN_R_MAX;
+    fn solve_colliders(&mut self, first: bool, dt: f32, moving: bool) {
+        let top = self.scene.moving_top();
+        let mut hits = Hits::new();
         for i in 0..self.count() {
             let state = self.state[i];
             if state == INACTIVE {
                 continue;
             }
             let r = self.radius[i];
-            if !arms {
+            if !moving {
                 if state != AWAKE {
                     continue;
                 }
-                for c in sphere_static(self.pos[i], r).into_iter().flatten() {
-                    self.apply(i, c, Vec3::ZERO, MU_COLLIDER, first, dt);
+                hits.n = 0;
+                self.scene.static_contacts(self.pos[i], r, &mut hits);
+                for &(c, vc) in hits.as_slice() {
+                    self.apply(i, c, vc, MU_COLLIDER, first, dt);
                 }
                 continue;
             }
-            if self.pos[i].y > arm_top {
+            if self.pos[i].y > top {
                 continue;
             }
-            for b in 0..self.boxes.len() {
-                let Some(c) = sphere_obb(self.pos[i], r, &self.boxes[b]) else {
-                    continue;
-                };
-                if self.state[i] == ASLEEP {
+            if state == ASLEEP {
+                // A sleeper wakes when a moving part touches (or is about to
+                // leave) it; a part that stands still leaves it alone.
+                hits.n = 0;
+                self.scene
+                    .moving_contacts(self.pos[i], r + WAKE_MARGIN, &mut hits);
+                if hits.as_slice().iter().any(|h| h.1.length_squared() > 1e-8) {
                     self.wake(i);
+                } else {
+                    continue;
                 }
-                let vc = Obb::surface_velocity(self.pos[i], self.omega);
+            }
+            hits.n = 0;
+            self.scene.moving_contacts(self.pos[i], r, &mut hits);
+            for &(c, vc) in hits.as_slice() {
                 self.apply(i, c, vc, MU_COLLIDER, first, dt);
             }
         }
@@ -313,6 +418,10 @@ impl Sim {
                 }
             }
             self.vel[i] = v.clamp_length_max(MAX_SPEED);
+            if self.scene.exits(self.pos[i]) {
+                self.state[i] = INACTIVE;
+                self.exited += 1;
+            }
         }
         let hits = std::mem::take(&mut self.pair_hits);
         for &(i, j, n, vn_pre) in &hits {
@@ -377,7 +486,7 @@ impl Sim {
     pub fn energy(&self) -> f32 {
         (0..self.count())
             .filter(|&i| self.state[i] != INACTIVE)
-            .map(|i| 0.5 * self.vel[i].length_squared() + GRAVITY * (self.pos[i].y - FLOOR_Y))
+            .map(|i| 0.5 * self.vel[i].length_squared() + self.scene.gravity() * self.pos[i].y)
             .sum()
     }
 
@@ -389,11 +498,10 @@ impl Sim {
             }
             r.active += 1;
             r.asleep += (self.state[i] == ASLEEP) as usize;
-            let p = self.pos[i];
-            let d = (p.x * p.x + p.z * p.z).sqrt();
-            r.below_floor += (d < WALL_R && p.y < FLOOR_Y - 0.5 * self.radius[i]) as usize;
-            r.outside_wall += (d > WALL_R + 0.001) as usize;
-            r.in_box += self.boxes.iter().any(|b| b.contains(p)) as usize;
+            let a = self.scene.audit(self.pos[i], self.radius[i]);
+            r.below_floor += a.below_floor as usize;
+            r.outside_wall += a.outside_wall as usize;
+            r.in_box += a.in_moving as usize;
             let s = self.vel[i].length();
             r.max_speed = r.max_speed.max(s);
             r.kinetic += 0.5 * s * s;
@@ -435,17 +543,18 @@ pub fn pan_lattice(count: usize, seed: impl Fn(usize) -> (f32, f32, f32)) -> Vec
 
 #[cfg(test)]
 mod tests {
+    use super::super::pan::PanScene;
     use super::*;
 
-    fn sim_with(points: &[Vec3]) -> Sim {
-        let mut s = Sim::new(points.len(), |_| BEAN_R);
+    fn sim_with(points: &[Vec3]) -> Sim<PanScene> {
+        let mut s = Sim::new(PanScene::new(), points.len(), |_| BEAN_R);
         for (i, p) in points.iter().enumerate() {
             s.activate(i, *p, Vec3::ZERO, Vec3::ZERO, Quat::IDENTITY);
         }
         s
     }
 
-    fn run(s: &mut Sim, secs: f32, phi: f32) {
+    fn run(s: &mut Sim<PanScene>, secs: f32, phi: f32) {
         let dt = 1.0 / 64.0;
         for _ in 0..(secs / dt) as usize {
             s.step(dt, phi);
@@ -534,5 +643,35 @@ mod tests {
             "stacked {:?}",
             s.pos
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_cool_step_cost() {
+        for n in [3000usize, 5000] {
+            let pts = pan_lattice(n, |i| {
+                ((i as f32 * 0.37).fract(), (i as f32 * 0.61).fract(), 0.0)
+            });
+            let mut s = sim_with(&pts);
+            let dt = 1.0 / 64.0;
+            let mut phi = 0.0;
+            for _ in 0..128 {
+                phi += 0.9 * dt;
+                s.step(dt, phi);
+            }
+            let t0 = std::time::Instant::now();
+            let steps = 256;
+            for _ in 0..steps {
+                phi += 0.9 * dt;
+                s.step(dt, phi);
+            }
+            let r = s.report();
+            println!(
+                "BENCHSIM n={n} ms/step={:.2} awake={} asleep={}",
+                t0.elapsed().as_secs_f64() * 1000.0 / steps as f64,
+                r.active - r.asleep,
+                r.asleep
+            );
+        }
     }
 }

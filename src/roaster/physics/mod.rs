@@ -1,53 +1,75 @@
-//! Experimental real physics for the roast beans, behind
-//! `COFFEEVISUAL_PHYSICS=off|custom|engine` (default `off`: the scripted
-//! beans of `cycle.rs`, unchanged).
+//! Real physics for the roast beans, selected by
+//! `COFFEEVISUAL_PHYSICS=off|custom|engine` (default `custom`; `off` keeps the
+//! scripted beans of `cycle.rs`, unchanged).
 //!
-//! With physics on, the beans are simulated from the moment they leave the
-//! discharge door (`Drop`) until the end of `Cool`/`Done`; every other phase
-//! keeps the scripted poses, and `Roast` stays hidden.
+//! With physics on, the beans are simulated everywhere they are visible: the
+//! settled pile in the hopper, the hopper draining through the gate
+//! (`Charge`), the pour out of the discharge door (`Drop`) and the heap
+//! stirred in the cooling pan (`Cool`/`Done`). `Roast` hides them (they are
+//! in the drum).
 //!
 //! * `custom`: our own sphere simulation (`sim.rs`, `grid.rs`,
-//!   `geometry.rs`), no extra crates, stepped in `FixedUpdate`.
-//! * `engine`: avian3d, only when built with `--features physics-engine`.
+//!   `geometry.rs`, scenes in `pan.rs` and `hopper.rs`, orchestration in
+//!   `driver.rs`), no extra crates, stepped in `FixedUpdate` and drawn
+//!   interpolated between the last two steps.
+//! * `engine`: avian3d, only when built with `--features physics-engine`;
+//!   it simulates the drop and cool phases only.
 
+mod driver;
 mod geometry;
 mod grid;
+mod hopper;
+mod pan;
 mod sim;
 
 #[cfg(feature = "physics-engine")]
 mod engine;
 
-use super::controls::AgitatorAngle;
-use super::cycle::{Bean, DOOR_POS, RoastCycle, RoastPhase, TIME_SCALE, animate_beans, hash01};
+use super::HopperGate;
+use super::controls::{AgitatorAngle, RoasterCommand};
+use super::cycle::{
+    Bean, DOOR_POS, RoastCycle, RoastPhase, TIME_SCALE, animate_beans, hash01, parse_bean_count,
+};
 use bevy::prelude::*;
-use geometry::{BEAN_R, PAN_CENTRE_Z};
-use sim::{INACTIVE, Report, Sim};
+use driver::{Driver, Tick};
+use geometry::PAN_CENTRE_Z;
+use sim::Report;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Above this many beans the physics is switched off (the funnel cannot hold
+/// more, and the cost grows past a smooth frame rate); the scripted beans
+/// take over.
+pub const PHYSICS_MAX_BEANS: usize = 8_000;
 
 /// Which bean model is active.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PhysicsMode {
-    #[default]
     Off,
+    #[default]
     Custom,
     Engine,
 }
 
 impl PhysicsMode {
+    /// `None` (unset) and anything unrecognised give the default, `Custom`.
     pub fn parse(raw: Option<&str>) -> Self {
         match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-            Some("custom") => Self::Custom,
+            Some("off") => Self::Off,
             Some("engine") => {
                 if cfg!(feature = "physics-engine") {
                     Self::Engine
                 } else {
                     eprintln!(
-                        "COFFEEVISUAL_PHYSICS=engine needs `--features physics-engine`; using off"
+                        "COFFEEVISUAL_PHYSICS=engine needs `--features physics-engine`; using custom"
                     );
-                    Self::Off
+                    Self::Custom
                 }
             }
-            _ => Self::Off,
+            Some("custom") | None => Self::Custom,
+            Some(other) => {
+                eprintln!("COFFEEVISUAL_PHYSICS={other:?} not understood; using custom");
+                Self::Custom
+            }
         }
     }
 
@@ -57,11 +79,14 @@ impl PhysicsMode {
 
     /// Whether the simulation (not the script) poses the beans in `phase`.
     pub fn governs(self, phase: RoastPhase) -> bool {
-        self != Self::Off
-            && matches!(
+        match self {
+            Self::Off => false,
+            Self::Custom => phase != RoastPhase::Roast,
+            Self::Engine => matches!(
                 phase,
                 RoastPhase::Drop | RoastPhase::Cool | RoastPhase::Done
-            )
+            ),
+        }
     }
 }
 
@@ -96,7 +121,14 @@ pub struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        let mode = PhysicsMode::from_env();
+        let mut mode = PhysicsMode::from_env();
+        let count = parse_bean_count(std::env::var("COFFEEVISUAL_BEANS").ok().as_deref());
+        if mode == PhysicsMode::Custom && count > PHYSICS_MAX_BEANS {
+            eprintln!(
+                "{count} beans is more than the physics handles ({PHYSICS_MAX_BEANS}); using the scripted beans"
+            );
+            mode = PhysicsMode::Off;
+        }
         app.insert_resource(mode);
         if mode == PhysicsMode::Off {
             return;
@@ -109,8 +141,12 @@ impl Plugin for PhysicsPlugin {
         match mode {
             PhysicsMode::Custom => {
                 app.init_resource::<CustomPhysics>()
+                    .add_systems(PostStartup, init_custom)
                     .add_systems(FixedUpdate, step_custom)
-                    .add_systems(Update, apply_custom.after(animate_beans));
+                    .add_systems(
+                        Update,
+                        (watch_resets, apply_custom.after(animate_beans)).chain(),
+                    );
             }
             #[cfg(feature = "physics-engine")]
             PhysicsMode::Engine => engine::build(app),
@@ -120,18 +156,23 @@ impl Plugin for PhysicsPlugin {
 }
 
 /// Seconds since the discharge door opened, as the cycle sees it.
-pub(crate) fn pour_clock(cycle: &RoastCycle) -> f32 {
+pub(crate) fn pour_clock_at(phase: RoastPhase, elapsed: f32) -> f32 {
     let drop = RoastPhase::Drop.duration().unwrap_or(0.0);
-    match cycle.phase {
-        RoastPhase::Drop => cycle.elapsed / TIME_SCALE,
-        RoastPhase::Cool => (drop + cycle.elapsed) / TIME_SCALE,
+    match phase {
+        RoastPhase::Drop => elapsed / TIME_SCALE,
+        RoastPhase::Cool => (drop + elapsed) / TIME_SCALE,
         _ => f32::MAX,
     }
 }
 
+#[cfg(feature = "physics-engine")]
+pub(crate) fn pour_clock(cycle: &RoastCycle) -> f32 {
+    pour_clock_at(cycle.phase, cycle.elapsed)
+}
+
 /// Beans leave the door at this rate (per second), in this order.
 pub(crate) const POUR_RATE: f32 = 700.0;
-const POUR_START: f32 = 0.7;
+pub(crate) const POUR_START: f32 = 0.7;
 const COLUMNS: usize = 12;
 
 /// Where and how fast the `k`-th bean is `age` seconds after leaving the
@@ -152,124 +193,103 @@ pub(crate) fn door_state(k: usize, age: f32) -> (Vec3, Vec3) {
 
 #[derive(Resource, Default)]
 struct CustomPhysics {
-    sim: Option<Sim>,
-    /// Bean ids in the order they leave the door.
-    order: Vec<u32>,
-    yaw: Vec<f32>,
-    cursor: usize,
-    live: bool,
-    last_elapsed: f32,
+    driver: Option<Driver>,
+    /// Esc (or Reset while idle) was pressed: put every bean back.
+    pending_reset: bool,
     last_log: f64,
+}
+
+/// Builds the driver (and settles the starting pile) once the beans exist.
+fn init_custom(beans: Query<&Bean>, mut cp: ResMut<CustomPhysics>) {
+    let mut list: Vec<&Bean> = beans.iter().collect();
+    list.sort_by_key(|b| b.idx());
+    cp.driver = Some(Driver::new(
+        list.iter().map(|b| b.yaw()).collect(),
+        list.iter().map(|b| b.drop_rank()).collect(),
+    ));
+}
+
+fn watch_resets(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut commands: MessageReader<RoasterCommand>,
+    cycle: Res<RoastCycle>,
+    mut cp: ResMut<CustomPhysics>,
+) {
+    if keys.just_pressed(KeyCode::Escape) {
+        cp.pending_reset = true;
+    }
+    for c in commands.read() {
+        if *c == RoasterCommand::Reset && cycle.phase == RoastPhase::Idle {
+            cp.pending_reset = true;
+        }
+    }
 }
 
 fn step_custom(
     time: Res<Time<Fixed>>,
     cycle: Res<RoastCycle>,
     agitator: Res<AgitatorAngle>,
-    mode: Res<PhysicsMode>,
-    beans: Query<&Bean>,
+    gate: Query<&Transform, With<HopperGate>>,
     mut cp: ResMut<CustomPhysics>,
 ) {
-    if !mode.governs(cycle.phase) {
-        cp.live = false;
-        return;
-    }
-    let t0 = std::time::Instant::now();
     let cp = &mut *cp;
-    if cp.sim.is_none() {
-        let mut list: Vec<&Bean> = beans.iter().collect();
-        list.sort_by_key(|b| b.idx());
-        cp.sim = Some(Sim::new(list.len(), |i| {
-            BEAN_R * (0.92 + 0.16 * hash01(i as u32, 30))
-        }));
-        cp.yaw = list.iter().map(|b| b.yaw()).collect();
-        let mut order: Vec<u32> = (0..list.len() as u32).collect();
-        order.sort_by(|&a, &b| {
-            list[a as usize]
-                .drop_rank()
-                .total_cmp(&list[b as usize].drop_rank())
-        });
-        cp.order = order;
+    let Some(driver) = cp.driver.as_mut() else {
+        return;
+    };
+    let t0 = std::time::Instant::now();
+    if std::mem::take(&mut cp.pending_reset) {
+        driver.reset();
     }
-    let sim = cp.sim.as_mut().expect("just made");
-    let restart = cycle.phase == RoastPhase::Drop && cycle.elapsed < cp.last_elapsed;
-    cp.last_elapsed = cycle.elapsed;
-    if !cp.live || restart {
-        sim.deactivate_all();
-        cp.cursor = 0;
-        if !cp.live && cycle.phase != RoastPhase::Drop {
-            // Entered mid-cycle (Cool or Done): the beans are already in the pan.
-            let spots = sim::pan_lattice(sim.count(), |i| {
-                (hash01(i as u32, 31), hash01(i as u32, 32), 0.0)
-            });
-            for (k, &id) in cp.order.iter().enumerate() {
-                let id = id as usize;
-                sim.activate(
-                    id,
-                    spots[k],
-                    Vec3::ZERO,
-                    Vec3::ZERO,
-                    Quat::from_rotation_y(cp.yaw[id]),
-                );
-            }
-            cp.cursor = cp.order.len();
-        }
-        cp.live = true;
-    }
-    let clock = pour_clock(&cycle);
-    while cp.cursor < cp.order.len() {
-        let k = cp.cursor;
-        let at = POUR_START + k as f32 / POUR_RATE;
-        if at > clock {
-            break;
-        }
-        let id = cp.order[k] as usize;
-        let (pos, vel) = door_state(k, clock - at);
-        let spin = Vec3::new(
-            hash01(id as u32, 33) - 0.5,
-            hash01(id as u32, 34) - 0.5,
-            hash01(id as u32, 35) - 0.5,
-        ) * 12.0;
-        sim.activate(id, pos, vel, spin, Quat::from_rotation_y(cp.yaw[id]));
-        cp.cursor += 1;
-    }
-    sim.step(time.timestep().as_secs_f32(), agitator.0);
+    let gate = gate.iter().next().map_or(0.0, |t| {
+        ((t.translation.x - hopper::GATE_REST_X) / hopper::GATE_TRAVEL).clamp(0.0, 1.0)
+    });
+    driver.tick(&Tick {
+        phase: cycle.phase,
+        elapsed: cycle.elapsed,
+        agitator: agitator.0,
+        gate,
+        dt: time.timestep().as_secs_f32(),
+    });
     add_physics_time(t0.elapsed());
 }
 
 fn apply_custom(
     cycle: Res<RoastCycle>,
     mode: Res<PhysicsMode>,
+    fixed: Res<Time<Fixed>>,
     time: Res<Time<Real>>,
     mut cp: ResMut<CustomPhysics>,
     mut q: Query<(&Bean, &mut Transform, &mut Visibility)>,
 ) {
-    if !mode.governs(cycle.phase) || !cp.live {
+    if !mode.governs(cycle.phase) {
         return;
     }
     let cp = &mut *cp;
-    let Some(sim) = cp.sim.as_ref() else { return };
+    let Some(driver) = cp.driver.as_ref() else {
+        return;
+    };
+    let alpha = fixed.overstep_fraction();
     for (bean, mut t, mut vis) in &mut q {
-        let i = bean.idx() as usize;
-        if sim.state[i] == INACTIVE {
-            if *vis != Visibility::Hidden {
-                *vis = Visibility::Hidden;
+        match driver.pose_at(bean.idx() as usize, alpha) {
+            None => {
+                if *vis != Visibility::Hidden {
+                    *vis = Visibility::Hidden;
+                }
             }
-            continue;
+            Some((p, q)) => {
+                if *vis != Visibility::Inherited {
+                    *vis = Visibility::Inherited;
+                }
+                t.translation = p;
+                t.rotation = q;
+            }
         }
-        if *vis != Visibility::Inherited {
-            *vis = Visibility::Inherited;
-        }
-        // The bean mesh is flatter than the sphere, so sink it a little.
-        let p = sim.pos[i];
-        t.translation = Vec3::new(p.x, p.y - 0.0025, p.z + PAN_CENTRE_Z);
-        t.rotation = sim.rot[i];
     }
     if std::env::var_os("COFFEEVISUAL_BENCH").is_some() {
         let now = time.elapsed_secs_f64();
         if now - cp.last_log >= 1.0 {
             cp.last_log = now;
-            println!("{}", format_report(now, &sim.report()));
+            println!("{}", format_report(now, &driver.report()));
         }
     }
 }
@@ -280,9 +300,10 @@ mod tests {
 
     #[test]
     fn mode_parsing() {
-        assert_eq!(PhysicsMode::parse(None), PhysicsMode::Off);
+        assert_eq!(PhysicsMode::parse(None), PhysicsMode::Custom);
         assert_eq!(PhysicsMode::parse(Some("off")), PhysicsMode::Off);
-        assert_eq!(PhysicsMode::parse(Some("nonsense")), PhysicsMode::Off);
+        assert_eq!(PhysicsMode::parse(Some(" OFF ")), PhysicsMode::Off);
+        assert_eq!(PhysicsMode::parse(Some("nonsense")), PhysicsMode::Custom);
         assert_eq!(PhysicsMode::parse(Some(" Custom ")), PhysicsMode::Custom);
         let engine = PhysicsMode::parse(Some("engine"));
         assert_eq!(
@@ -292,15 +313,15 @@ mod tests {
     }
 
     #[test]
-    fn only_drop_cool_done_are_simulated() {
+    fn custom_simulates_every_phase_but_roast() {
         use RoastPhase::*;
-        for p in [Idle, Preheat, Charge, Roast] {
-            assert!(!PhysicsMode::Custom.governs(p));
-        }
-        for p in [Drop, Cool, Done] {
-            assert!(PhysicsMode::Custom.governs(p));
+        for p in [Idle, Preheat, Charge, Drop, Cool, Done] {
+            assert!(PhysicsMode::Custom.governs(p), "{p:?}");
             assert!(!PhysicsMode::Off.governs(p));
         }
+        assert!(!PhysicsMode::Custom.governs(Roast));
+        assert!(!PhysicsMode::Engine.governs(Charge));
+        assert!(PhysicsMode::Engine.governs(Cool));
     }
 
     #[test]

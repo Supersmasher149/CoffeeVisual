@@ -872,7 +872,10 @@ fn record(
     }
     if f == 2 {
         for mut c in &mut cams {
-            if plan.clip_phase.is_some() {
+            if plan.clip_phase == Some(RoastPhase::Charge) {
+                // The hopper funnel, seen from the front and a little above.
+                c.set_view(0.25, 0.55, 1.25, Vec3::new(0.0, 1.76, 0.5));
+            } else if plan.clip_phase.is_some() {
                 c.set_view(0.35, 0.8, 1.35, Vec3::new(0.0, 0.88, 0.72));
             } else {
                 c.set_view(0.45, 0.4, 3.3, Vec3::new(0.0, 1.2, 0.45));

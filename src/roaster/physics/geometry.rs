@@ -171,13 +171,23 @@ pub fn sphere_obb(p: Vec3, r: f32, b: &Obb) -> Option<Contact> {
     })
 }
 
-/// Deepest contact of a sphere with the static pan parts and the dome.
+/// Deepest contact of a sphere with the static pan parts and the dome. Cheap
+/// rejections come first: most beans touch none of them.
 pub fn sphere_static(p: Vec3, r: f32) -> [Option<Contact>; 4] {
+    let d2 = p.x * p.x + p.z * p.z;
+    let wall = WALL_R - r;
+    let hub = HUB_R + r;
+    let dome = DOME_R + r;
+    let dome_d = p - DOME_CENTRE;
     [
-        sphere_floor(p, r),
-        sphere_wall(p, r),
-        sphere_vertical_cylinder(p, r, HUB_R, HUB_TOP),
-        sphere_sphere_static(p, r, DOME_CENTRE, DOME_R),
+        (p.y < FLOOR_Y + r).then(|| sphere_floor(p, r)).flatten(),
+        (d2 > wall * wall).then(|| sphere_wall(p, r)).flatten(),
+        (d2 < hub * hub && p.y <= HUB_TOP)
+            .then(|| sphere_vertical_cylinder(p, r, HUB_R, HUB_TOP))
+            .flatten(),
+        (dome_d.length_squared() < dome * dome)
+            .then(|| sphere_sphere_static(p, r, DOME_CENTRE, DOME_R))
+            .flatten(),
     ]
 }
 

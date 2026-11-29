@@ -75,6 +75,57 @@ impl Grid {
         self.cell_of = fill;
     }
 
+    /// Calls `f(a, b)` once for every pair of stored ids that share a cell or
+    /// sit in neighbouring cells (so every pair closer than one cell size is
+    /// included). Visits each cell and its 13 "forward" neighbours only.
+    pub fn for_each_pair(&self, mut f: impl FnMut(u32, u32)) {
+        let [dx, dy, dz] = self.dims;
+        for y in 0..dy {
+            for z in 0..dz {
+                for x in 0..dx {
+                    let c = self.cell_index([x, y, z]);
+                    let (a0, a1) = (self.start[c] as usize, self.start[c + 1] as usize);
+                    if a0 == a1 {
+                        continue;
+                    }
+                    let own = &self.sorted[a0..a1];
+                    for (k, &a) in own.iter().enumerate() {
+                        for &b in &own[k + 1..] {
+                            f(a, b);
+                        }
+                    }
+                    // Forward half of the 26 neighbours: the next cell in x,
+                    // then the whole row z+1 (three cells), then the nine of
+                    // row y+1 .. as contiguous x-runs.
+                    let mut run = |y2: usize, z2: usize, x0: usize, x1: usize| {
+                        let row = self.cell_index([0, y2, z2]);
+                        let (b0, b1) = (
+                            self.start[row + x0] as usize,
+                            self.start[row + x1 + 1] as usize,
+                        );
+                        for &a in own {
+                            for &b in &self.sorted[b0..b1] {
+                                f(a, b);
+                            }
+                        }
+                    };
+                    let (xl, xh) = (x.saturating_sub(1), (x + 1).min(dx - 1));
+                    if x + 1 < dx {
+                        run(y, z, x + 1, x + 1);
+                    }
+                    if z + 1 < dz {
+                        run(y, z + 1, xl, xh);
+                    }
+                    if y + 1 < dy {
+                        for z2 in z.saturating_sub(1)..=(z + 1).min(dz - 1) {
+                            run(y + 1, z2, xl, xh);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Ids stored in the 3x3x3 cells around `p`, passed to `f`.
     pub fn for_each_near(&self, p: Vec3, mut f: impl FnMut(u32)) {
         let [cx, cy, cz] = self.cell_coords(p);
@@ -126,6 +177,30 @@ mod tests {
             s.dedup();
             assert_eq!(s.len(), found.len());
             assert!(found.contains(&i));
+        }
+    }
+
+    #[test]
+    fn pairs_match_brute_force_and_are_unique() {
+        let cell = 0.05;
+        let mut g = Grid::new(Vec3::splat(-0.5), Vec3::splat(0.5), cell);
+        let mut seed = 11;
+        let pts: Vec<Vec3> = (0..400)
+            .map(|_| Vec3::new(lcg(&mut seed), lcg(&mut seed), lcg(&mut seed)) - Vec3::splat(0.5))
+            .collect();
+        g.rebuild(&pts, |_| true);
+        let mut got = std::collections::HashSet::new();
+        g.for_each_pair(|a, b| {
+            let key = (a.min(b), a.max(b));
+            assert_ne!(a, b);
+            assert!(got.insert(key), "pair {key:?} twice");
+        });
+        for i in 0..pts.len() {
+            for j in i + 1..pts.len() {
+                if pts[i].distance(pts[j]) < cell {
+                    assert!(got.contains(&(i as u32, j as u32)), "{i} {j} missing");
+                }
+            }
         }
     }
 
