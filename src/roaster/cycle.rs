@@ -347,10 +347,6 @@ pub struct Bean {
 }
 
 impl Bean {
-    pub fn new(i: u32) -> Self {
-        Self::for_count(i, DEFAULT_BEAN_COUNT)
-    }
-
     /// Bean `i` of a batch of `count`; the hopper pile is taller for more beans.
     pub fn for_count(i: u32, count: usize) -> Self {
         let h = hash01(i, 0);
@@ -1037,7 +1033,7 @@ mod tests {
 
     #[test]
     fn beans_hidden_in_drum_visible_elsewhere() {
-        let b = Bean::new(7);
+        let b = Bean::for_count(7, DEFAULT_BEAN_COUNT);
         assert!(bean_pose(RoastPhase::Idle, 0.0, &b).is_some());
         assert!(bean_pose(RoastPhase::Roast, 100.0, &b).is_none());
         assert!(
@@ -1072,7 +1068,7 @@ mod tests {
     #[test]
     fn beans_stay_inside_the_pan_and_above_the_floor() {
         for i in 0..DEFAULT_BEAN_COUNT as u32 {
-            let b = Bean::new(i);
+            let b = Bean::for_count(i, DEFAULT_BEAN_COUNT);
             let mut e = 0.0;
             while e <= COOL_SIM {
                 let p = bean_pose(RoastPhase::Cool, e, &b).unwrap().pos;
