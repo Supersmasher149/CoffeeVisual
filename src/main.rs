@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 mod bag;
 mod bean;
+mod fps;
 mod roaster;
 
 fn main() {
@@ -15,6 +16,7 @@ fn main() {
         }))
         .add_plugins(roaster::RoasterPlugin)
         .add_plugins(bag::BagPlugin)
+        .add_plugins(fps::FpsPlugin)
         .add_systems(Startup, setup)
         .add_systems(Update, rotate)
         .run();
