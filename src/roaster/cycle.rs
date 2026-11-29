@@ -635,7 +635,7 @@ fn update_ui(
     };
     for mut t in &mut text {
         t.0 = format!(
-            "ROAST CYCLE\nPhase   {}\nTimer   {}\nBean T  {:>3.0} °C\n{crack}",
+            "ROAST CYCLE\nPhase   {}\nTimer   {}\nBean T  {:>3.0} C\n{crack}",
             cycle.phase.name(),
             format_clock(cycle.roast_clock()),
             cycle.temperature(),
