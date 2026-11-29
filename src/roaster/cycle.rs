@@ -1,0 +1,853 @@
+//! Animated roast cycle: Idle → Preheat → Charge → Roast → Drop → Cool → Done.
+//!
+//! The cycle never moves roaster parts itself. It *sends* [`RoasterCommand`]s
+//! and reads [`RoasterControls`]; the controls plugin animates the gates,
+//! drum and agitator. This module adds the beans (one shared mesh, a small
+//! pool of materials, scripted kinematic paths, no physics), a console
+//! readout and a help line. Temperatures are for looks only.
+//!
+//! Keys: `Enter` starts the cycle, skips to the next phase, or resets after
+//! `Done`; `Esc` aborts with an emergency stop.
+
+use super::controls::{RoasterCommand, RoasterControls};
+use bevy::prelude::*;
+use std::f32::consts::TAU;
+
+/// Simulated seconds per wall-clock second. A 9-minute roast takes 45 s.
+pub const TIME_SCALE: f32 = 12.0;
+/// Phase lengths in *simulated* seconds.
+const PREHEAT_SIM: f32 = 72.0;
+const CHARGE_SIM: f32 = 72.0;
+const ROAST_SIM: f32 = 540.0;
+const DROP_SIM: f32 = 72.0;
+const COOL_SIM: f32 = 168.0;
+
+const AMBIENT: f32 = 25.0;
+const CHARGE_TEMP: f32 = 200.0;
+const TURNING_POINT_TEMP: f32 = 90.0;
+const TURNING_POINT_SIM: f32 = 70.0;
+const DROP_TEMP: f32 = 205.0;
+const FIRST_CRACK_TEMP: f32 = 196.0;
+
+/// Number of beans; beans in the hidden drum are simply hidden.
+const BEAN_COUNT: usize = 300;
+/// Beans are drawn this much bigger than life (11 mm) so they read on screen.
+const BEAN_DEMO_SCALE: f32 = 2.5;
+const COLOR_STEPS: usize = 40;
+
+// Scene geometry (metres), see parts.rs.
+const HOPPER_Z: f32 = 0.50;
+const HOPPER_BOTTOM: f32 = 1.60;
+const HOPPER_TOP: f32 = 1.9558;
+const PILE_BASE: f32 = 1.62;
+const PILE_HEIGHT: f32 = 0.10;
+const THROAT_Y: f32 = 1.56;
+const DOOR_POS: Vec3 = Vec3::new(0.0, 1.07, 0.43);
+const PAN_Z: f32 = 0.795;
+const PAN_FLOOR: f32 = 0.80;
+const PAN_BEAN_R: f32 = 0.36;
+
+// Wall-clock timings of the bean scripts (seconds).
+const GATE_DELAY: f32 = 0.6;
+const RELEASE_SPREAD: f32 = 3.6;
+const FALL_TIME: f32 = 0.45;
+const SPREAD_TIME: f32 = 3.0;
+const SWIRL_SPEED: f32 = 0.9; // rad/s, matches the agitator
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RoastPhase {
+    #[default]
+    Idle,
+    Preheat,
+    Charge,
+    Roast,
+    Drop,
+    Cool,
+    Done,
+}
+
+impl RoastPhase {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Idle => "IDLE",
+            Self::Preheat => "PREHEAT",
+            Self::Charge => "CHARGE",
+            Self::Roast => "ROAST",
+            Self::Drop => "DROP",
+            Self::Cool => "COOL",
+            Self::Done => "DONE",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Idle => Self::Preheat,
+            Self::Preheat => Self::Charge,
+            Self::Charge => Self::Roast,
+            Self::Roast => Self::Drop,
+            Self::Drop => Self::Cool,
+            Self::Cool => Self::Done,
+            Self::Done => Self::Idle,
+        }
+    }
+
+    /// Simulated length; `None` waits for the operator.
+    pub fn duration(self) -> Option<f32> {
+        match self {
+            Self::Idle | Self::Done => None,
+            Self::Preheat => Some(PREHEAT_SIM),
+            Self::Charge => Some(CHARGE_SIM),
+            Self::Roast => Some(ROAST_SIM),
+            Self::Drop => Some(DROP_SIM),
+            Self::Cool => Some(COOL_SIM),
+        }
+    }
+}
+
+/// State of the roast cycle.
+#[derive(Resource, Debug)]
+pub struct RoastCycle {
+    pub phase: RoastPhase,
+    /// Simulated seconds since the phase began.
+    pub elapsed: f32,
+    last_desired: RoasterControls,
+}
+
+impl Default for RoastCycle {
+    fn default() -> Self {
+        Self {
+            phase: RoastPhase::Idle,
+            elapsed: 0.0,
+            last_desired: desired_controls(RoastPhase::Idle, 0.0),
+        }
+    }
+}
+
+impl RoastCycle {
+    fn enter(&mut self, phase: RoastPhase) {
+        self.phase = phase;
+        self.elapsed = 0.0;
+    }
+
+    /// Enter key: start from Idle, skip ahead mid-cycle, reset from Done.
+    pub fn press_enter(&mut self) {
+        self.enter(self.phase.next());
+    }
+
+    /// Esc: back to Idle at once (the caller sends the emergency stop).
+    pub fn abort(&mut self) {
+        self.enter(RoastPhase::Idle);
+    }
+
+    /// Advances by `dt` simulated seconds, rolling over phase boundaries.
+    pub fn step(&mut self, dt: f32) {
+        self.elapsed += dt;
+        while let Some(d) = self.phase.duration() {
+            if self.elapsed < d {
+                break;
+            }
+            let carry = self.elapsed - d;
+            self.enter(self.phase.next());
+            self.elapsed = carry;
+        }
+    }
+
+    /// Simulated seconds on the roast timer (starts at charge, stops at drop).
+    pub fn roast_clock(&self) -> f32 {
+        match self.phase {
+            RoastPhase::Charge => self.elapsed,
+            RoastPhase::Roast => CHARGE_SIM + self.elapsed,
+            RoastPhase::Drop | RoastPhase::Cool | RoastPhase::Done => CHARGE_SIM + ROAST_SIM,
+            _ => 0.0,
+        }
+    }
+
+    pub fn temperature(&self) -> f32 {
+        bean_temp(self.phase, self.elapsed)
+    }
+
+    /// Commands that bring the machine to what the current phase wants.
+    /// Only fields whose wanted value *changed* since the last call are
+    /// touched, so a manual toggle is not fought every frame.
+    pub fn sync(&mut self, current: &RoasterControls) -> Vec<RoasterCommand> {
+        use RoasterCommand::*;
+        let want = desired_controls(self.phase, self.elapsed);
+        let fields: [Field; 5] = [
+            (|c| c.hopper_gate_open, ToggleHopperGate),
+            (|c| c.discharge_gate_open, ToggleDischarge),
+            (|c| c.trier_out, ToggleTrier),
+            (|c| c.drum_running, ToggleDrum),
+            (|c| c.agitator_running, ToggleAgitator),
+        ];
+        let mut out = Vec::new();
+        for (get, cmd) in fields {
+            if get(&want) != get(&self.last_desired) && get(current) != get(&want) {
+                out.push(cmd);
+            }
+        }
+        self.last_desired = want;
+        out
+    }
+}
+
+type Field = (fn(&RoasterControls) -> bool, RoasterCommand);
+
+/// What the machine should be doing `elapsed` simulated seconds into `phase`.
+pub fn desired_controls(phase: RoastPhase, elapsed: f32) -> RoasterControls {
+    let w = elapsed / TIME_SCALE;
+    let mut c = RoasterControls {
+        hopper_gate_open: false,
+        discharge_gate_open: false,
+        trier_out: false,
+        drum_running: false,
+        agitator_running: false,
+    };
+    match phase {
+        RoastPhase::Idle | RoastPhase::Done => {}
+        RoastPhase::Preheat => c.drum_running = true,
+        RoastPhase::Charge => {
+            c.drum_running = true;
+            c.hopper_gate_open = w < CHARGE_SIM / TIME_SCALE - 0.8;
+        }
+        RoastPhase::Roast => {
+            c.drum_running = true;
+            // Two trier samples, each pulled out for two seconds.
+            let total = ROAST_SIM / TIME_SCALE;
+            c.trier_out = [0.45, 0.8]
+                .iter()
+                .any(|f| (total * f..total * f + 2.0).contains(&w));
+        }
+        RoastPhase::Drop => {
+            c.drum_running = true;
+            c.discharge_gate_open = w < DROP_SIM / TIME_SCALE - 0.6;
+        }
+        RoastPhase::Cool => c.agitator_running = true,
+    }
+    c
+}
+
+/// Simulated bean temperature in °C: charge ≈200, turning point ≈90, drop ≈205.
+pub fn roast_curve(t: f32) -> f32 {
+    let t = t.clamp(0.0, ROAST_SIM);
+    if t < TURNING_POINT_SIM {
+        let x = 1.0 - t / TURNING_POINT_SIM;
+        TURNING_POINT_TEMP + (CHARGE_TEMP - TURNING_POINT_TEMP) * x * x
+    } else {
+        let x = (t - TURNING_POINT_SIM) / (ROAST_SIM - TURNING_POINT_SIM);
+        TURNING_POINT_TEMP + (DROP_TEMP - TURNING_POINT_TEMP) * (1.0 - (1.0 - x).powf(1.5))
+    }
+}
+
+pub fn bean_temp(phase: RoastPhase, elapsed: f32) -> f32 {
+    match phase {
+        RoastPhase::Idle => AMBIENT,
+        RoastPhase::Preheat => {
+            let x = (elapsed / PREHEAT_SIM).clamp(0.0, 1.0);
+            AMBIENT + (CHARGE_TEMP - AMBIENT) * x * x * (3.0 - 2.0 * x)
+        }
+        RoastPhase::Charge => CHARGE_TEMP,
+        RoastPhase::Roast => roast_curve(elapsed),
+        RoastPhase::Drop => DROP_TEMP,
+        RoastPhase::Cool | RoastPhase::Done => {
+            let x = (elapsed / COOL_SIM).clamp(0.0, 1.0);
+            let x = if phase == RoastPhase::Done { 1.0 } else { x };
+            AMBIENT + 10.0 + (DROP_TEMP - AMBIENT - 10.0) * (-3.2 * x).exp()
+        }
+    }
+}
+
+pub fn first_crack(phase: RoastPhase, elapsed: f32) -> bool {
+    phase == RoastPhase::Roast
+        && elapsed > TURNING_POINT_SIM
+        && roast_curve(elapsed) >= FIRST_CRACK_TEMP
+}
+
+/// Colour ramp over `s` in 0..=1: green, yellow, cinnamon, medium brown,
+/// a touch darker. sRGB.
+pub fn roast_color(s: f32) -> [f32; 3] {
+    const STOPS: [(f32, [f32; 3]); 5] = [
+        (0.0, [0.478, 0.541, 0.290]), // #7a8a4a green
+        (0.3, [0.80, 0.72, 0.31]),    // yellow
+        (0.6, [0.66, 0.42, 0.20]),    // cinnamon
+        (0.85, [0.40, 0.24, 0.12]),   // medium brown
+        (1.0, [0.30, 0.17, 0.08]),    // slightly darker after cooling
+    ];
+    let s = s.clamp(0.0, 1.0);
+    for w in STOPS.windows(2) {
+        let ((a, ca), (b, cb)) = (w[0], w[1]);
+        if s <= b {
+            let k = (s - a) / (b - a);
+            return [0, 1, 2].map(|i| ca[i] + (cb[i] - ca[i]) * k);
+        }
+    }
+    STOPS[4].1
+}
+
+/// Colour parameter shown on the console swatch for the current state.
+fn swatch_s(phase: RoastPhase, elapsed: f32) -> f32 {
+    match phase {
+        RoastPhase::Roast => FINAL_S * (elapsed / ROAST_SIM).clamp(0.0, 1.0),
+        RoastPhase::Drop => FINAL_S,
+        RoastPhase::Cool => FINAL_S + COOL_DARKEN * (elapsed / COOL_SIM).clamp(0.0, 1.0),
+        RoastPhase::Done => FINAL_S + COOL_DARKEN,
+        _ => 0.0,
+    }
+}
+
+/// Roast colour parameter at drop, and the extra darkening while cooling.
+const FINAL_S: f32 = 0.85;
+const COOL_DARKEN: f32 = 0.1;
+
+// ---------------------------------------------------------------- beans
+
+fn hash01(i: u32, salt: u32) -> f32 {
+    let mut x = i.wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7FEB_352D);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846C_A68B);
+    x ^= x >> 16;
+    (x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+fn hopper_radius(y: f32) -> f32 {
+    0.045 + (y - HOPPER_BOTTOM) / (HOPPER_TOP - HOPPER_BOTTOM) * 0.28
+}
+
+/// Per-bean constants chosen once at spawn.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Bean {
+    /// Resting place in the hopper.
+    pile: Vec3,
+    /// Order in which the hopper gate lets it go (low beans first).
+    charge_rank: f32,
+    /// Random order and drift for the discharge.
+    drop_rank: f32,
+    door_x: f32,
+    /// Landing place in the pan, polar about the pan centre.
+    land_theta: f32,
+    land_r: f32,
+    /// Where it ends up after spreading.
+    final_r: f32,
+    stack: f32,
+    swirl: f32,
+    phase: f32,
+    roast_var: f32,
+    yaw: f32,
+    /// Index into the material pool this bean currently wears.
+    mat: usize,
+}
+
+impl Bean {
+    pub fn new(i: u32) -> Self {
+        let h = hash01(i, 0);
+        let y = PILE_BASE + PILE_HEIGHT * h;
+        let a = hash01(i, 2) * TAU;
+        let r = hash01(i, 1).sqrt() * hopper_radius(y) * 0.85;
+        Self {
+            pile: Vec3::new(r * a.cos(), y, HOPPER_Z + r * a.sin()),
+            charge_rank: (h * 0.8 + 0.2 * hash01(i, 3)).clamp(0.0, 1.0),
+            drop_rank: hash01(i, 4),
+            door_x: (hash01(i, 5) - 0.5) * 0.08,
+            land_theta: -std::f32::consts::FRAC_PI_2 + (hash01(i, 6) - 0.5) * 0.9,
+            land_r: 0.28 + 0.08 * hash01(i, 7),
+            final_r: 0.08 + (PAN_BEAN_R - 0.08) * hash01(i, 8).sqrt(),
+            stack: hash01(i, 9).powi(3),
+            swirl: 0.7 + 0.6 * hash01(i, 10),
+            phase: hash01(i, 11) * TAU,
+            roast_var: hash01(i, 12) - 0.5,
+            yaw: hash01(i, 13) * TAU,
+            mat: 0,
+        }
+    }
+
+    fn pan_point(&self, theta: f32, r: f32) -> Vec3 {
+        Vec3::new(
+            r * theta.cos(),
+            PAN_FLOOR + 0.012 + 0.014 * self.stack,
+            PAN_Z + r * theta.sin(),
+        )
+    }
+
+    /// Material-pool parameter `s` for this bean in this phase.
+    pub fn color_s(&self, phase: RoastPhase, elapsed: f32) -> f32 {
+        let base = FINAL_S + self.roast_var * 0.1;
+        match phase {
+            RoastPhase::Drop => base,
+            RoastPhase::Cool => base + COOL_DARKEN * (elapsed / COOL_SIM).clamp(0.0, 1.0),
+            RoastPhase::Done => base + COOL_DARKEN,
+            _ => 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Pose {
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub tumble: f32,
+}
+
+/// Where a bean is `elapsed` simulated seconds into `phase`; `None` = hidden.
+pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean) -> Option<Pose> {
+    let w = elapsed / TIME_SCALE;
+    let at = |pos, tumble| {
+        Some(Pose {
+            pos,
+            yaw: b.yaw,
+            tumble,
+        })
+    };
+    match phase {
+        RoastPhase::Idle | RoastPhase::Preheat => at(b.pile, 0.0),
+        RoastPhase::Charge => {
+            let tau = w - (GATE_DELAY + b.charge_rank * RELEASE_SPREAD);
+            if tau < 0.0 {
+                // The pile slowly sinks as the beans below it leave.
+                let sink = 0.05 * (w / (CHARGE_SIM / TIME_SCALE)).clamp(0.0, 1.0);
+                let y = b.pile.y - sink;
+                let k = hopper_radius(y) / hopper_radius(b.pile.y);
+                at(
+                    Vec3::new(b.pile.x * k, y, HOPPER_Z + (b.pile.z - HOPPER_Z) * k),
+                    0.0,
+                )
+            } else {
+                let f = tau / FALL_TIME;
+                if f >= 1.0 {
+                    return None;
+                }
+                let x = b.pile.x * (1.0 - f);
+                let z = HOPPER_Z + (b.pile.z - HOPPER_Z) * (1.0 - f);
+                let y = b.pile.y - (b.pile.y - THROAT_Y) * f * f;
+                at(Vec3::new(x, y, z), f * 6.0)
+            }
+        }
+        RoastPhase::Roast => None,
+        RoastPhase::Drop => {
+            let tau = w - (0.7 + b.drop_rank * RELEASE_SPREAD);
+            if tau < 0.0 {
+                return None;
+            }
+            let land = b.pan_point(b.land_theta, b.land_r);
+            let f = tau / FALL_TIME;
+            if f >= 1.0 {
+                return at(land, 0.0);
+            }
+            let start = Vec3::new(b.door_x, DOOR_POS.y, DOOR_POS.z);
+            let xz = start.lerp(land, f);
+            let y = start.y + (land.y - start.y) * f * f;
+            at(Vec3::new(xz.x, y, xz.z), f * 5.0)
+        }
+        RoastPhase::Cool | RoastPhase::Done => {
+            let total = COOL_SIM / TIME_SCALE;
+            let w = if phase == RoastPhase::Done { total } else { w };
+            // Beans spread out from the landing heap, then circle with the
+            // agitator, slowing as the batch settles.
+            let spread = (w / SPREAD_TIME).clamp(0.0, 1.0);
+            let spread = spread * spread * (3.0 - 2.0 * spread);
+            let r = b.land_r + (b.final_r - b.land_r) * spread;
+            let swirl = SWIRL_SPEED * b.swirl * (w - 0.35 * w * w / total);
+            let theta = b.land_theta - swirl;
+            let mut pos = b.pan_point(theta, r);
+            let settle = 1.0 - (w / total).clamp(0.0, 1.0);
+            pos.y += 0.012 * settle * (7.0 * w + b.phase).sin().max(0.0);
+            Some(Pose {
+                pos,
+                yaw: b.yaw - swirl,
+                tumble: 0.0,
+            })
+        }
+    }
+}
+
+#[derive(Resource)]
+struct BeanMaterials(Vec<Handle<StandardMaterial>>);
+
+fn spawn_beans(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let pool: Vec<Handle<StandardMaterial>> = (0..COLOR_STEPS)
+        .map(|i| {
+            let [r, g, b] = roast_color(i as f32 / (COLOR_STEPS - 1) as f32);
+            materials.add(StandardMaterial {
+                base_color: Color::srgb(r, g, b),
+                perceptual_roughness: 0.45,
+                reflectance: 0.35,
+                ..default()
+            })
+        })
+        .collect();
+    let mesh = meshes.add(crate::bean::coffee_bean_mesh(20, 14));
+    for i in 0..BEAN_COUNT {
+        let bean = Bean::new(i as u32);
+        commands.spawn((
+            Name::new("RoastBean"),
+            bean,
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(pool[0].clone()),
+            Transform::from_translation(bean.pile)
+                .with_scale(Vec3::splat(crate::BEAN_SCALE * BEAN_DEMO_SCALE)),
+        ));
+    }
+    commands.insert_resource(BeanMaterials(pool));
+}
+
+fn animate_beans(
+    cycle: Res<RoastCycle>,
+    pool: Res<BeanMaterials>,
+    mut q: Query<(
+        &mut Bean,
+        &mut Transform,
+        &mut Visibility,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
+) {
+    for (mut bean, mut t, mut vis, mut mat) in &mut q {
+        let Some(p) = bean_pose(cycle.phase, cycle.elapsed, &bean) else {
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+            continue;
+        };
+        if *vis != Visibility::Inherited {
+            *vis = Visibility::Inherited;
+        }
+        t.translation = p.pos;
+        t.rotation = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_z(p.tumble);
+        let s = bean.color_s(cycle.phase, cycle.elapsed);
+        let idx = (s.clamp(0.0, 1.0) * (COLOR_STEPS - 1) as f32).round() as usize;
+        if idx != bean.mat {
+            bean.mat = idx;
+            mat.0 = pool.0[idx].clone();
+        }
+    }
+}
+
+// ------------------------------------------------------------ driving
+
+fn drive_cycle(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    controls: Res<RoasterControls>,
+    mut cycle: ResMut<RoastCycle>,
+    mut out: MessageWriter<RoasterCommand>,
+) {
+    let mut cur = *controls;
+    let mut sent: Vec<RoasterCommand> = Vec::new();
+    if keys.just_pressed(KeyCode::Escape) {
+        cycle.abort();
+        sent.push(RoasterCommand::EmergencyStop);
+        cur.apply(RoasterCommand::EmergencyStop);
+    } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+        cycle.press_enter();
+    } else {
+        cycle.step(time.delta_secs().min(0.1) * TIME_SCALE);
+    }
+    sent.extend(cycle.sync(&cur));
+    for cmd in sent {
+        out.write(cmd);
+    }
+}
+
+// ----------------------------------------------------------- readout UI
+
+#[derive(Component)]
+struct ReadoutText;
+#[derive(Component)]
+struct Swatch;
+#[derive(Component)]
+struct CycleHelp;
+
+fn spawn_ui(mut commands: Commands) {
+    let font = |size| TextFont {
+        font_size: size,
+        ..default()
+    };
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(8.0),
+                right: Val::Px(8.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                column_gap: Val::Px(10.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.65)),
+            Pickable::IGNORE,
+        ))
+        .with_children(|p| {
+            p.spawn((
+                ReadoutText,
+                Text::new(""),
+                font(20.0),
+                TextColor(Color::srgb(0.6, 1.0, 0.7)),
+                Pickable::IGNORE,
+            ));
+            p.spawn((
+                Swatch,
+                Node {
+                    width: Val::Px(22.0),
+                    height: Val::Px(22.0),
+                    ..default()
+                },
+                BackgroundColor(Color::WHITE),
+                Pickable::IGNORE,
+            ));
+        });
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(8.0),
+            left: Val::Px(8.0),
+            padding: UiRect::all(Val::Px(6.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+        Pickable::IGNORE,
+        children![(
+            CycleHelp,
+            Text::new(""),
+            font(15.0),
+            TextColor(Color::WHITE),
+            Pickable::IGNORE,
+        )],
+    ));
+}
+
+pub fn format_clock(sim_secs: f32) -> String {
+    let s = sim_secs.max(0.0) as u32;
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+fn update_ui(
+    cycle: Res<RoastCycle>,
+    mut text: Query<&mut Text, (With<ReadoutText>, Without<CycleHelp>)>,
+    mut help: Query<&mut Text, (With<CycleHelp>, Without<ReadoutText>)>,
+    mut swatch: Query<&mut BackgroundColor, With<Swatch>>,
+) {
+    let crack = if first_crack(cycle.phase, cycle.elapsed) {
+        "*** FIRST CRACK ***"
+    } else {
+        ""
+    };
+    for mut t in &mut text {
+        t.0 = format!(
+            "ROAST CYCLE\nPhase   {}\nTimer   {}\nBean T  {:>3.0} °C\n{crack}",
+            cycle.phase.name(),
+            format_clock(cycle.roast_clock()),
+            cycle.temperature(),
+        );
+    }
+    let [r, g, b] = roast_color(swatch_s(cycle.phase, cycle.elapsed));
+    for mut c in &mut swatch {
+        c.0 = Color::srgb(r, g, b);
+    }
+    let enter = match cycle.phase {
+        RoastPhase::Idle => "start",
+        RoastPhase::Done => "reset",
+        _ => "skip phase",
+    };
+    for mut t in &mut help {
+        t.0 = format!(
+            "Roast cycle: Enter {enter}   Esc abort (emergency stop)   demo speed x{TIME_SCALE:.0}"
+        );
+    }
+}
+
+pub struct CyclePlugin;
+
+impl Plugin for CyclePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<RoastCycle>()
+            .add_systems(Startup, (spawn_beans, spawn_ui))
+            .add_systems(Update, (drive_cycle, animate_beans, update_ui).chain());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_to_end(c: &mut RoastCycle) -> Vec<RoastPhase> {
+        let mut seen = vec![c.phase];
+        for _ in 0..100_000 {
+            c.step(0.5);
+            if seen.last() != Some(&c.phase) {
+                seen.push(c.phase);
+            }
+            if c.phase == RoastPhase::Done {
+                break;
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn phases_run_in_order_then_wait_in_done() {
+        let mut c = RoastCycle::default();
+        c.step(1000.0);
+        assert_eq!(c.phase, RoastPhase::Idle, "idle waits for Enter");
+        c.press_enter();
+        use RoastPhase::*;
+        assert_eq!(
+            run_to_end(&mut c),
+            [Preheat, Charge, Roast, Drop, Cool, Done]
+        );
+        c.step(1000.0);
+        assert_eq!(c.phase, Done, "done waits for Enter");
+        c.press_enter();
+        assert_eq!(c.phase, Idle);
+    }
+
+    #[test]
+    fn enter_skips_ahead_and_abort_returns_to_idle() {
+        let mut c = RoastCycle::default();
+        c.press_enter();
+        c.press_enter();
+        assert_eq!(c.phase, RoastPhase::Charge);
+        c.step(10.0);
+        c.abort();
+        assert_eq!(c.phase, RoastPhase::Idle);
+        assert_eq!(c.elapsed, 0.0);
+    }
+
+    #[test]
+    fn full_batch_takes_about_a_minute_or_so() {
+        let total: f32 = [PREHEAT_SIM, CHARGE_SIM, ROAST_SIM, DROP_SIM, COOL_SIM]
+            .iter()
+            .sum::<f32>()
+            / TIME_SCALE;
+        assert!((60.0..=90.0).contains(&total), "{total} s");
+    }
+
+    #[test]
+    fn temperature_curve_shape() {
+        assert_eq!(roast_curve(0.0), CHARGE_TEMP);
+        assert!((roast_curve(TURNING_POINT_SIM) - TURNING_POINT_TEMP).abs() < 0.01);
+        assert!((roast_curve(ROAST_SIM) - DROP_TEMP).abs() < 0.01);
+        let mut prev = f32::MAX;
+        let mut t = 0.0;
+        let mut fc_at = None;
+        while t <= ROAST_SIM {
+            let v = roast_curve(t);
+            assert!(v >= TURNING_POINT_TEMP - 0.01);
+            if t <= TURNING_POINT_SIM {
+                assert!(v <= prev, "falls to the turning point");
+            } else {
+                assert!(v >= prev, "rises after the turning point");
+            }
+            if fc_at.is_none() && t > TURNING_POINT_SIM && v >= FIRST_CRACK_TEMP {
+                fc_at = Some(t);
+            }
+            prev = v;
+            t += 1.0;
+        }
+        let fc = fc_at.expect("first crack reached");
+        assert!(
+            fc > 0.6 * ROAST_SIM && fc < ROAST_SIM,
+            "first crack at {fc}"
+        );
+        assert!(!first_crack(RoastPhase::Roast, TURNING_POINT_SIM));
+        assert!(first_crack(RoastPhase::Roast, ROAST_SIM));
+        assert!(!first_crack(RoastPhase::Cool, 0.0));
+        assert_eq!(bean_temp(RoastPhase::Drop, 0.0), DROP_TEMP);
+        assert!(bean_temp(RoastPhase::Done, 0.0) < 50.0);
+    }
+
+    #[test]
+    fn colour_ramp_ends() {
+        let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01);
+        // Green #7a8a4a at the start.
+        assert!(close(
+            roast_color(0.0),
+            [
+                0x7a as f32 / 255.0,
+                0x8a as f32 / 255.0,
+                0x4a as f32 / 255.0
+            ]
+        ));
+        // Medium brown, dark in every channel, at the end.
+        let end = roast_color(1.0);
+        assert!(end.iter().all(|c| *c < 0.35));
+        assert!(roast_color(FINAL_S)[0] < roast_color(0.3)[0]);
+        assert_eq!(roast_color(-1.0), roast_color(0.0));
+        assert_eq!(roast_color(9.0), end);
+    }
+
+    #[test]
+    fn sync_drives_the_machine_through_commands_only() {
+        use RoasterCommand::*;
+        let mut c = RoastCycle::default();
+        let mut ctl = RoasterControls::default();
+        // Startup: nothing to do for idle.
+        assert!(c.sync(&ctl).is_empty());
+        c.press_enter();
+        c.press_enter(); // charge
+        let cmds = c.sync(&ctl);
+        assert!(cmds.contains(&ToggleHopperGate), "{cmds:?}");
+        cmds.iter().for_each(|k| ctl.apply(*k));
+        assert!(ctl.hopper_gate_open && ctl.drum_running);
+        assert!(c.sync(&ctl).is_empty(), "nothing changed, nothing sent");
+        c.press_enter(); // roast: gate closes
+        let cmds = c.sync(&ctl);
+        assert_eq!(cmds, [ToggleHopperGate]);
+        cmds.iter().for_each(|k| ctl.apply(*k));
+        c.press_enter(); // drop
+        let cmds = c.sync(&ctl);
+        assert!(cmds.contains(&ToggleDischarge));
+        cmds.iter().for_each(|k| ctl.apply(*k));
+        c.press_enter(); // cool: agitator on, discharge shut
+        let cmds = c.sync(&ctl);
+        cmds.iter().for_each(|k| ctl.apply(*k));
+        assert!(ctl.agitator_running && !ctl.discharge_gate_open && !ctl.drum_running);
+    }
+
+    #[test]
+    fn abort_after_estop_leaves_machine_stopped() {
+        let mut c = RoastCycle::default();
+        let mut ctl = RoasterControls::default();
+        c.press_enter();
+        c.press_enter();
+        c.sync(&ctl).iter().for_each(|k| ctl.apply(*k));
+        c.abort();
+        ctl.apply(RoasterCommand::EmergencyStop);
+        assert!(c.sync(&ctl).is_empty(), "e-stop already did everything");
+        assert!(!ctl.drum_running && !ctl.hopper_gate_open);
+    }
+
+    #[test]
+    fn beans_hidden_in_drum_visible_elsewhere() {
+        let b = Bean::new(7);
+        assert!(bean_pose(RoastPhase::Idle, 0.0, &b).is_some());
+        assert!(bean_pose(RoastPhase::Roast, 100.0, &b).is_none());
+        assert!(
+            bean_pose(RoastPhase::Drop, 0.0, &b).is_none(),
+            "before the door opens"
+        );
+        let landed = bean_pose(RoastPhase::Drop, DROP_SIM, &b).unwrap();
+        assert!(landed.pos.y > PAN_FLOOR && landed.pos.y < PAN_FLOOR + 0.05);
+    }
+
+    #[test]
+    fn beans_stay_inside_the_pan_and_above_the_floor() {
+        for i in 0..BEAN_COUNT as u32 {
+            let b = Bean::new(i);
+            let mut e = 0.0;
+            while e <= COOL_SIM {
+                let p = bean_pose(RoastPhase::Cool, e, &b).unwrap().pos;
+                let r = Vec2::new(p.x, p.z - PAN_Z).length();
+                assert!(r < 0.40 && p.y >= PAN_FLOOR, "bean {i} r {r} y {}", p.y);
+                e += 6.0;
+            }
+        }
+    }
+
+    #[test]
+    fn clock_format() {
+        assert_eq!(format_clock(0.0), "00:00");
+        assert_eq!(format_clock(545.0), "09:05");
+    }
+}

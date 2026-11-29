@@ -7,6 +7,7 @@
 //! envelope (X 1.0668, Y 1.9558, Z 1.9304 m, cyclone excluded).
 
 mod controls;
+mod cycle;
 mod demo;
 mod materials;
 mod mesh;
@@ -21,8 +22,12 @@ pub struct RoasterPlugin;
 
 impl Plugin for RoasterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((demo::DemoPlugin, controls::ControlsPlugin))
-            .add_systems(Startup, spawn_roaster);
+        app.add_plugins((
+            demo::DemoPlugin,
+            controls::ControlsPlugin,
+            cycle::CyclePlugin,
+        ))
+        .add_systems(Startup, spawn_roaster);
     }
 }
 
