@@ -12,6 +12,7 @@ mod demo;
 mod materials;
 mod mesh;
 mod parts;
+mod physics;
 
 use bevy::prelude::*;
 use materials::build_materials;
@@ -25,6 +26,7 @@ impl Plugin for RoasterPlugin {
         app.add_plugins((
             demo::DemoPlugin,
             controls::ControlsPlugin,
+            physics::PhysicsPlugin,
             cycle::CyclePlugin,
         ))
         .add_systems(Startup, spawn_roaster);

@@ -50,7 +50,7 @@ const PILE_HEIGHT: f32 = 0.12;
 const PILE_REF_COUNT: f32 = 300.0;
 const PILE_MAX_HEIGHT: f32 = 0.30;
 const THROAT_Y: f32 = 1.56;
-const DOOR_POS: Vec3 = Vec3::new(0.0, 1.07, 0.43);
+pub(super) const DOOR_POS: Vec3 = Vec3::new(0.0, 1.07, 0.43);
 const PAN_Z: f32 = 0.795;
 const PAN_FLOOR: f32 = 0.80;
 const PAN_BEAN_R: f32 = 0.36;
@@ -315,7 +315,7 @@ const COOL_DARKEN: f32 = 0.1;
 
 // ---------------------------------------------------------------- beans
 
-fn hash01(i: u32, salt: u32) -> f32 {
+pub(super) fn hash01(i: u32, salt: u32) -> f32 {
     let mut x = i.wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
     x ^= x >> 16;
     x = x.wrapping_mul(0x7FEB_352D);
@@ -346,6 +346,8 @@ fn pile_limit(y: f32) -> f32 {
 /// Per-bean constants chosen once at spawn.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Bean {
+    /// Position in the batch (0..count).
+    idx: u32,
     /// Resting place in the hopper.
     pile: Vec3,
     /// Order in which the hopper gate lets it go (low beans first).
@@ -390,6 +392,7 @@ impl Bean {
             .map(|k| arm_margin(land_r + (final_r - land_r) * k as f32 / 8.0))
             .fold(0.0, f32::max);
         Self {
+            idx: i,
             pile: Vec3::new(r * a.cos(), y, HOPPER_Z + r * a.sin()),
             charge_rank: (h * 0.8 + 0.2 * hash01(i, 3)).clamp(0.0, 1.0),
             drop_rank: hash01(i, 4),
@@ -408,6 +411,18 @@ impl Bean {
             yaw: hash01(i, 13) * TAU,
             mat: 0,
         }
+    }
+
+    pub(super) fn idx(&self) -> u32 {
+        self.idx
+    }
+
+    pub(super) fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    pub(super) fn drop_rank(&self) -> f32 {
+        self.drop_rank
     }
 
     fn pan_point(&self, theta: f32, r: f32) -> Vec3 {
@@ -574,7 +589,7 @@ pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean, phi: f32) -> Option<
 }
 
 #[derive(Resource)]
-struct BeanMaterials(Vec<Handle<StandardMaterial>>);
+pub(super) struct BeanMaterials(Vec<Handle<StandardMaterial>>);
 
 /// Bean count from the `COFFEEVISUAL_BEANS` value: the default when unset,
 /// invalid or 0, otherwise clamped to [`MAX_BEAN_COUNT`].
@@ -621,10 +636,11 @@ fn spawn_beans(
     commands.insert_resource(BeanMaterials(pool));
 }
 
-fn animate_beans(
+pub(super) fn animate_beans(
     cycle: Res<RoastCycle>,
     agitator: Res<AgitatorAngle>,
     pool: Res<BeanMaterials>,
+    physics: Res<super::physics::PhysicsMode>,
     mut q: Query<(
         &mut Bean,
         &mut Transform,
@@ -634,8 +650,22 @@ fn animate_beans(
     bench: Option<ResMut<BenchPlan>>,
 ) {
     let started = bench.as_ref().map(|_| std::time::Instant::now());
+    // With physics on, the simulation poses (and shows) the beans in the pan;
+    // only their colour is still ours.
+    let simulated = physics.governs(cycle.phase);
     for (mut bean, mut t, mut vis, mut mat) in &mut q {
         let phi = agitator.0;
+        if simulated {
+            let idx = (bean.color_s(cycle.phase, cycle.elapsed).clamp(0.0, 1.0)
+                * (COLOR_STEPS - 1) as f32)
+                .round() as usize;
+            if idx != bean.mat {
+                bean.mat = idx;
+                mat.0 = pool.0[idx].clone();
+            }
+            bean.phi_land = f32::NAN;
+            continue;
+        }
         let pose = bean_pose(cycle.phase, cycle.elapsed, &bean, phi);
         // Remember where the agitator was when the bean landed (a NaN
         // `phi_land` already poses it as landing now).
@@ -805,9 +835,22 @@ struct RecordPlan {
     dir: String,
     frame: u32,
     done_at: Option<u32>,
+    /// Clip mode (`COFFEEVISUAL_RECORD_PHASE=drop`): start in this phase with
+    /// a close-up of the cooling pan and stop after `clip_frames` frames.
+    clip_phase: Option<RoastPhase>,
+    clip_frames: u32,
 }
 
 const RECORD_FPS: f64 = 15.0;
+
+/// Frames per second of virtual time (`COFFEEVISUAL_RECORD_FPS`, default 15).
+fn record_fps() -> f64 {
+    std::env::var("COFFEEVISUAL_RECORD_FPS")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|f| *f > 0.0)
+        .unwrap_or(RECORD_FPS)
+}
 
 fn record(
     mut commands: Commands,
@@ -822,11 +865,21 @@ fn record(
     let f = plan.frame;
     if f == 2 {
         for mut c in &mut cams {
-            c.set_view(0.45, 0.4, 3.3, Vec3::new(0.0, 1.2, 0.45));
+            if plan.clip_phase.is_some() {
+                c.set_view(0.35, 0.8, 1.35, Vec3::new(0.0, 0.88, 0.72));
+            } else {
+                c.set_view(0.45, 0.4, 3.3, Vec3::new(0.0, 1.2, 0.45));
+            }
         }
     }
     if f == 40 && cycle.phase == RoastPhase::Idle {
-        cycle.press_enter();
+        match plan.clip_phase {
+            Some(p) => cycle.enter(p),
+            None => cycle.press_enter(),
+        }
+    }
+    if plan.clip_phase.is_some() && f >= 30 + plan.clip_frames {
+        exit.write(AppExit::Success);
     }
     if f >= 30 {
         let path = format!("{}/f{:05}.png", plan.dir, f - 30);
@@ -847,7 +900,7 @@ fn record(
 /// frame-time stats every second, prints one summary line and exits.
 /// Vsync is off so the numbers are not capped at the display rate.
 #[derive(Resource)]
-struct BenchPlan {
+pub(super) struct BenchPlan {
     secs: f64,
     phase: RoastPhase,
     beans: usize,
@@ -886,6 +939,9 @@ fn bench(
     }
     if plan.frame < BENCH_WARMUP_FRAMES {
         return;
+    }
+    if plan.frame == BENCH_WARMUP_FRAMES {
+        super::physics::reset_physics_stats();
     }
     let t0 = *plan.started.get_or_insert_with(std::time::Instant::now);
     let ms = time.delta_secs() * 1000.0;
@@ -927,7 +983,7 @@ impl BenchPlan {
         let worst = &sorted[..(n / 100).max(1).min(sorted.len())];
         let low_ms = worst.iter().sum::<f32>() / worst.len().max(1) as f32;
         format!(
-            "BENCH_SUMMARY beans={} phase={} frames={} avg_fps={:.1} low1_fps={:.1} avg_ms={:.2} max_ms={:.2} animate_ms={:.3}",
+            "BENCH_SUMMARY beans={} phase={} frames={} avg_fps={:.1} low1_fps={:.1} avg_ms={:.2} max_ms={:.2} animate_ms={:.3} physics_ms={:.3}",
             self.beans,
             self.phase.name(),
             n,
@@ -936,6 +992,8 @@ impl BenchPlan {
             avg_ms,
             sorted.first().copied().unwrap_or(0.0),
             self.animate_ms / (self.frame.saturating_sub(BENCH_WARMUP_FRAMES) as f64).max(1.0),
+            super::physics::physics_ms()
+                / (self.frame.saturating_sub(BENCH_WARMUP_FRAMES) as f64).max(1.0),
         )
     }
 }
@@ -957,9 +1015,17 @@ impl Plugin for CyclePlugin {
                 dir,
                 frame: 0,
                 done_at: None,
+                clip_phase: std::env::var("COFFEEVISUAL_RECORD_PHASE")
+                    .ok()
+                    .map(|v| bench_phase(Some(&v))),
+                clip_frames: (record_fps()
+                    * std::env::var("COFFEEVISUAL_RECORD_SECS")
+                        .ok()
+                        .and_then(|v| v.trim().parse::<f64>().ok())
+                        .unwrap_or(15.0)) as u32,
             })
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-                std::time::Duration::from_secs_f64(1.0 / RECORD_FPS),
+                std::time::Duration::from_secs_f64(1.0 / record_fps()),
             ))
             .add_systems(Update, record.before(drive_cycle));
         }
