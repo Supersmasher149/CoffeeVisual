@@ -22,8 +22,6 @@ pub const HUB_TOP: f32 = FLOOR_Y + 0.060;
 /// The dome (a squashed ball in the model) as a sphere.
 pub const DOME_R: f32 = 0.048;
 pub const DOME_CENTRE: Vec3 = Vec3::new(0.0, FLOOR_Y + 0.056, 0.0);
-/// Beans must never be higher than this inside the pan (a safety lid).
-pub const CEILING_Y: f32 = 1.4;
 
 /// An oriented box: `rot` has the box's local axes as columns.
 #[derive(Clone, Copy, Debug)]

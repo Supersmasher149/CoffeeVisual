@@ -8,7 +8,7 @@
 use super::geometry::{BEAN_R, PAN_CENTRE_Z};
 use super::hopper::{AXIS_Z, HopperScene, HopperSim, pile_radius, pile_slots};
 use super::pan::{PanScene, PanSim};
-use super::sim::{ASLEEP, INACTIVE, Report, Scene, pan_lattice};
+use super::sim::{INACTIVE, Report, Scene, pan_lattice};
 use super::{POUR_RATE, POUR_START, door_state, pour_clock_at};
 use crate::roaster::cycle::{RoastPhase, hash01};
 use bevy::prelude::*;
@@ -72,6 +72,7 @@ pub struct Driver {
     pos: Vec<Vec3>,
     rot: Vec<Quat>,
     visible: Vec<bool>,
+    prev_visible: Vec<bool>,
     prev_pos: Vec<Vec3>,
     prev_rot: Vec<Quat>,
     snap: Vec<bool>,
@@ -87,9 +88,9 @@ impl Driver {
         let slots = pile_slots(&scene, n, r).unwrap_or_default();
         let radius = move |i: usize| r * (0.92 + 0.16 * hash01(i as u32, 30));
         let mut hopper = HopperSim::new(scene, n, radius);
-        for i in 0..n {
+        for (i, &y) in yaw.iter().enumerate() {
             let p = slots.get(i).copied().unwrap_or(Vec3::new(0.0, 1.8, 0.0));
-            hopper.activate(i, p, Vec3::ZERO, Vec3::ZERO, Quat::from_rotation_y(yaw[i]));
+            hopper.activate(i, p, Vec3::ZERO, Vec3::ZERO, Quat::from_rotation_y(y));
         }
         hopper.step(SETTLE_DT, 0.0);
         for _ in 0..SETTLE_STEPS {
@@ -122,6 +123,7 @@ impl Driver {
             pos: vec![Vec3::ZERO; n],
             rot: vec![Quat::IDENTITY; n],
             visible: vec![false; n],
+            prev_visible: vec![false; n],
             prev_pos: vec![Vec3::ZERO; n],
             prev_rot: vec![Quat::IDENTITY; n],
             snap: vec![true; n],
@@ -134,19 +136,17 @@ impl Driver {
         self.pos.len()
     }
 
+    #[cfg(test)]
     pub fn at(&self) -> Where {
         self.at
     }
 
-    /// Radius of the hopper's beans (for the tests).
-    pub fn hopper_radius(&self, i: usize) -> f32 {
-        self.hopper.radius[i]
-    }
-
+    #[cfg(test)]
     pub fn hopper(&self) -> &HopperSim {
         &self.hopper
     }
 
+    #[cfg(test)]
     pub fn pan(&self) -> &PanSim {
         &self.pan
     }
@@ -277,10 +277,11 @@ impl Driver {
     }
 
     /// Publishes the active scene's poses (and keeps the previous ones).
+    #[allow(clippy::needless_range_loop)]
     fn refresh(&mut self) {
         std::mem::swap(&mut self.prev_pos, &mut self.pos);
         std::mem::swap(&mut self.prev_rot, &mut self.rot);
-        let prev_visible = self.visible.clone();
+        std::mem::swap(&mut self.prev_visible, &mut self.visible);
         for i in 0..self.count() {
             let (state, p, q, z0) = match self.at {
                 Where::Hopper => (
@@ -301,13 +302,14 @@ impl Driver {
             self.pos[i] = Vec3::new(p.x, p.y - SINK, p.z + z0);
             self.rot[i] = q;
             self.snap[i] = self.all_snap
-                || !prev_visible[i]
+                || !self.prev_visible[i]
                 || self.pos[i].distance_squared(self.prev_pos[i]) > TELEPORT * TELEPORT;
         }
         self.all_snap = false;
     }
 
     /// Whether bean `i` is shown, and its current pose.
+    #[cfg(test)]
     pub fn current(&self, i: usize) -> Option<(Vec3, Quat)> {
         self.visible[i].then(|| (self.pos[i], self.rot[i]))
     }
@@ -334,77 +336,330 @@ impl Driver {
             _ => self.hopper.report(),
         }
     }
-
-    pub fn is_asleep(&self, i: usize) -> bool {
-        match self.at {
-            Where::Hopper => self.hopper.state[i] == ASLEEP,
-            Where::Pan => self.pan.state[i] == ASLEEP,
-            Where::Hidden => false,
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::hopper::{EXIT_Y, WALL_CLEARANCE};
     use super::*;
+    use crate::roaster::cycle::{RoastCycle, TIME_SCALE, desired_controls};
+
+    const DT: f32 = 1.0 / 64.0;
 
     fn driver(n: usize) -> Driver {
-        let yaw = (0..n).map(|i| hash01(i as u32, 13) * std::f32::consts::TAU).collect();
+        let yaw = (0..n)
+            .map(|i| hash01(i as u32, 13) * std::f32::consts::TAU)
+            .collect();
         let rank = (0..n).map(|i| hash01(i as u32, 4)).collect();
         Driver::new(yaw, rank)
     }
 
-    fn tick(phase: RoastPhase, elapsed: f32, agitator: f32, gate: f32) -> Tick {
-        Tick {
-            phase,
-            elapsed,
-            agitator,
-            gate,
-            dt: 1.0 / 64.0,
-        }
+    /// Plays a cycle against a driver the way the app does: the gate eases
+    /// towards what the phase wants, the agitator turns while it should.
+    struct Rig {
+        d: Driver,
+        cycle: RoastCycle,
+        gate: f32,
+        agitator: f32,
+        agitator_speed: f32,
     }
 
-    #[test]
-    #[ignore]
-    fn explore_hopper() {
-        for n in [300usize, 3000, 5000] {
-            let t0 = std::time::Instant::now();
-            let mut d = driver(n);
-            let setup = t0.elapsed().as_secs_f32();
-            let top = (0..n).map(|i| d.pos[i].y).fold(0.0, f32::max);
-            let r = d.hopper_radius(0);
-            let rep = d.report();
-            println!(
-                "HOP n={n} setup={setup:.2}s r={r:.4} top={top:.3} asleep={} {:?}",
-                rep.asleep, rep
-            );
-            let mut gate = 0.0f32;
-            let mut elapsed = 0.0;
-            for step in 0..64 * 8 {
-                gate = (gate + 1.0 / 32.0).min(1.0);
-                elapsed += 12.0 / 64.0;
-                let t = Instant_now();
-                d.tick(&tick(RoastPhase::Charge, elapsed, 0.0, gate));
-                let _ = t;
-                if step % 32 == 0 {
-                    let rep = d.report();
-                    println!(
-                        "  t={:.1} exited={} active={} awake={} below={} out={} max_speed={:.2}",
-                        step as f32 / 64.0,
-                        d.hopper.exited,
-                        rep.active,
-                        rep.active - rep.asleep,
-                        rep.below_floor,
-                        rep.outside_wall,
-                        rep.max_speed
-                    );
-                }
+    impl Rig {
+        fn new(n: usize) -> Self {
+            Self {
+                d: driver(n),
+                cycle: RoastCycle::default(),
+                gate: 0.0,
+                agitator: 0.0,
+                agitator_speed: 0.0,
+            }
+        }
+
+        /// One fixed step; the cycle clock advances with it.
+        fn step(&mut self) {
+            self.cycle.step(DT * TIME_SCALE);
+            let want = desired_controls(self.cycle.phase, self.cycle.elapsed);
+            self.gate += (if want.hopper_gate_open { 1.0 } else { 0.0 } - self.gate) * 0.12;
+            let target = if want.agitator_running { 0.9 } else { 0.0 };
+            self.agitator_speed += (target - self.agitator_speed) * 0.03;
+            self.agitator += self.agitator_speed * DT;
+            self.d.tick(&Tick {
+                phase: self.cycle.phase,
+                elapsed: self.cycle.elapsed,
+                agitator: self.agitator,
+                gate: self.gate,
+                dt: DT,
+            });
+        }
+
+        fn run_secs(&mut self, secs: f32, mut each: impl FnMut(&Rig)) {
+            for _ in 0..(secs / DT) as usize {
+                self.step();
+                each(self);
+            }
+        }
+
+        fn until_phase(&mut self, phase: RoastPhase, mut each: impl FnMut(&Rig)) {
+            let mut guard = 0;
+            while self.cycle.phase != phase {
+                self.step();
+                each(self);
+                guard += 1;
+                assert!(guard < 64 * 200, "never reached {phase:?}");
             }
         }
     }
 
-    #[allow(non_snake_case)]
-    fn Instant_now() -> std::time::Instant {
-        std::time::Instant::now()
+    /// Every active bean is inside the funnel and keeps its clearance from
+    /// the real (lathe) wall; none is below the gate while it is shut.
+    fn assert_pile_inside_funnel(d: &Driver, when: &str) {
+        let h = d.hopper();
+        for i in 0..d.count() {
+            if h.state[i] == INACTIVE {
+                continue;
+            }
+            let p = h.pos[i];
+            if p.y < EXIT_Y {
+                continue;
+            }
+            let dist = (p.x * p.x + p.z * p.z).sqrt();
+            let wall = h.scene.wall_radius(p.y);
+            assert!(
+                dist < wall,
+                "{when}: bean {i} outside the wall: r {dist} wall {wall} y {}",
+                p.y
+            );
+            let (gap, _) = h.scene.wall_distance(dist, p.y);
+            assert!(
+                gap > WALL_CLEARANCE - 0.002,
+                "{when}: bean {i} pokes the wall: gap {gap} y {}",
+                p.y
+            );
+            assert!(
+                p.y < super::super::hopper::RIM_Y,
+                "{when}: bean {i} above the rim"
+            );
+        }
+    }
+
+    #[test]
+    fn hopper_pile_is_inside_the_funnel_throughout_charge() {
+        for n in [300usize, 3000] {
+            let mut rig = Rig::new(n);
+            assert_pile_inside_funnel(&rig.d, "start");
+            let rep = rig.d.report();
+            assert_eq!(
+                (rep.asleep, rep.active),
+                (n, n),
+                "starts settled and asleep"
+            );
+            rig.cycle.press_enter(); // preheat
+            rig.run_secs(0.5, |r| assert_pile_inside_funnel(&r.d, "preheat"));
+            rig.until_phase(RoastPhase::Charge, |_| {});
+            let mut step = 0;
+            rig.until_phase(RoastPhase::Roast, |r| {
+                step += 1;
+                if step % 4 == 0 {
+                    assert_pile_inside_funnel(&r.d, "charge");
+                }
+            });
+            // The hopper has emptied into the drum by the end of the charge.
+            let left = rig.d.hopper().report().active;
+            assert!(left <= n / 50 + 2, "{n} beans: {left} still in the hopper");
+            assert!(rig.d.hopper().exited >= n - left);
+        }
+    }
+
+    #[test]
+    fn charge_only_starts_when_the_gate_opens() {
+        let mut d = driver(300);
+        let tick = |gate: f32, elapsed: f32| Tick {
+            phase: RoastPhase::Charge,
+            elapsed,
+            agitator: 0.0,
+            gate,
+            dt: DT,
+        };
+        let before: Vec<Vec3> = (0..300).map(|i| d.hopper().pos[i]).collect();
+        for k in 0..64 {
+            d.tick(&tick(0.0, 1.0 + k as f32));
+        }
+        // Gate shut: nothing moves, nothing leaves.
+        assert!((0..300).all(|i| d.hopper().pos[i] == before[i]));
+        assert_eq!(d.hopper().exited, 0);
+        for k in 0..192 {
+            d.tick(&tick(1.0, 100.0 + k as f32));
+        }
+        assert!(d.hopper().exited > 250, "{} left", d.hopper().exited);
+    }
+
+    #[test]
+    fn nothing_leaks_through_the_floor_wall_or_arms_in_drop_and_cool() {
+        let mut rig = Rig::new(2000);
+        rig.cycle.press_enter();
+        rig.until_phase(RoastPhase::Roast, |_| {});
+        rig.until_phase(RoastPhase::Drop, |_| {});
+        let mut n = 0;
+        let mut check = |r: &Rig| {
+            n += 1;
+            if n % 16 != 0 || r.d.at() != Where::Pan {
+                return;
+            }
+            let rep = r.d.report();
+            assert_eq!(rep.below_floor, 0, "{rep:?}");
+            assert_eq!(rep.outside_wall, 0, "{rep:?}");
+            assert_eq!(rep.in_box, 0, "{rep:?}");
+            assert!(r.d.pan().pos.iter().all(|p| p.is_finite()));
+        };
+        rig.until_phase(RoastPhase::Cool, &mut check);
+        rig.run_secs(5.0, &mut check);
+        let rep = rig.d.report();
+        assert_eq!(rep.active, 2000, "every bean is in the pan");
+        assert!(rep.asleep > 0);
+    }
+
+    #[test]
+    fn skipping_from_drop_to_cool_mid_pour_loses_nothing() {
+        let mut rig = Rig::new(800);
+        rig.cycle.press_enter();
+        rig.until_phase(RoastPhase::Roast, |_| {});
+        rig.until_phase(RoastPhase::Drop, |_| {});
+        rig.run_secs(0.9, |_| {});
+        rig.cycle.press_enter(); // Enter: skip to Cool at once
+        assert_eq!(rig.cycle.phase, RoastPhase::Cool);
+        rig.run_secs(5.0, |r| {
+            let rep = r.d.report();
+            assert_eq!((rep.below_floor, rep.outside_wall, rep.in_box), (0, 0, 0));
+        });
+        assert_eq!(rig.d.report().active, 800);
+    }
+
+    #[test]
+    fn rendered_pose_stays_between_the_last_two_states() {
+        let mut rig = Rig::new(600);
+        rig.cycle.press_enter();
+        rig.until_phase(RoastPhase::Roast, |_| {});
+        rig.until_phase(RoastPhase::Cool, |_| {});
+        rig.run_secs(1.0, |_| {});
+        let before: Vec<Option<(Vec3, Quat)>> = (0..600).map(|i| rig.d.current(i)).collect();
+        rig.step();
+        let mut moved = 0;
+        for (i, b) in before.iter().enumerate() {
+            let (Some((p0, q0)), Some((p1, q1))) = (*b, rig.d.current(i)) else {
+                continue;
+            };
+            moved += (p0 != p1) as usize;
+            let angle = q0.angle_between(q1);
+            for a in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let (p, q) = rig.d.pose_at(i, a).unwrap();
+                let (lo, hi) = (
+                    p0.min(p1) - Vec3::splat(1e-5),
+                    p0.max(p1) + Vec3::splat(1e-5),
+                );
+                assert!(p.cmpge(lo).all() && p.cmple(hi).all(), "bean {i} a {a}");
+                assert!(q0.angle_between(q) <= angle + 5e-3, "bean {i} a {a}");
+                assert!(q.angle_between(q1) <= angle + 5e-3, "bean {i} a {a}");
+            }
+            assert_eq!(rig.d.pose_at(i, 0.0).unwrap().0, p0);
+            assert_eq!(rig.d.pose_at(i, 1.0).unwrap().0, p1);
+            // Out-of-range fractions are clamped, never extrapolated.
+            assert_eq!(rig.d.pose_at(i, 7.0).unwrap().0, p1);
+            assert_eq!(rig.d.pose_at(i, -3.0).unwrap().0, p0);
+        }
+        assert!(moved > 10, "only {moved} beans moved");
+    }
+
+    #[test]
+    fn a_reset_teleports_beans_instead_of_blending() {
+        let mut rig = Rig::new(300);
+        rig.cycle.press_enter();
+        rig.until_phase(RoastPhase::Roast, |_| {});
+        rig.until_phase(RoastPhase::Drop, |_| {});
+        rig.run_secs(1.0, |_| {});
+        rig.d.reset();
+        for i in 0..300 {
+            let cur = rig.d.current(i).expect("on the pile");
+            assert_eq!(rig.d.pose_at(i, 0.0).unwrap(), cur, "snapped, not blended");
+        }
+    }
+
+    #[test]
+    fn abort_returns_every_bean_to_its_start() {
+        for abort_in in [RoastPhase::Charge, RoastPhase::Drop, RoastPhase::Cool] {
+            let mut rig = Rig::new(400);
+            let start: Vec<(Vec3, Quat)> = (0..400).map(|i| rig.d.current(i).unwrap()).collect();
+            rig.cycle.press_enter();
+            rig.until_phase(abort_in, |_| {});
+            rig.run_secs(2.5, |_| {});
+            // Esc: the cycle returns to Idle and the gate is shut by the e-stop.
+            rig.cycle.abort();
+            rig.gate = 0.7; // still closing
+            rig.step();
+            rig.gate = 0.3;
+            rig.step();
+            rig.gate = 0.0;
+            rig.step();
+            for (i, s) in start.iter().enumerate() {
+                assert_eq!(rig.d.current(i), Some(*s), "{abort_in:?}: bean {i}");
+            }
+            assert_eq!(rig.d.hopper().exited, 0);
+            assert_eq!(rig.d.at(), Where::Hopper);
+            // Settled and quiet again.
+            rig.run_secs(1.0, |_| {});
+            for (i, s) in start.iter().enumerate() {
+                assert_eq!(rig.d.current(i), Some(*s), "{abort_in:?}: bean {i} drifted");
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_reset_refills_a_drained_hopper() {
+        let mut d = driver(300);
+        let start: Vec<(Vec3, Quat)> = (0..300).map(|i| d.current(i).unwrap()).collect();
+        // Idle, but the operator opens the hopper gate by hand: it drains.
+        let idle = |gate: f32| Tick {
+            phase: RoastPhase::Idle,
+            elapsed: 0.0,
+            agitator: 0.0,
+            gate,
+            dt: DT,
+        };
+        for _ in 0..64 * 4 {
+            d.tick(&idle(1.0));
+        }
+        assert!(d.hopper().exited > 250);
+        d.reset();
+        d.tick(&idle(0.0));
+        for (i, s) in start.iter().enumerate() {
+            assert_eq!(d.current(i), Some(*s));
+        }
+    }
+
+    #[test]
+    fn a_second_roast_after_done_works_like_the_first() {
+        let n = 300;
+        let mut rig = Rig::new(n);
+        let start: Vec<(Vec3, Quat)> = (0..n).map(|i| rig.d.current(i).unwrap()).collect();
+        for round in 0..2 {
+            rig.cycle.press_enter();
+            rig.until_phase(RoastPhase::Done, |_| {});
+            rig.run_secs(1.0, |_| {});
+            let rep = rig.d.report();
+            assert_eq!(rep.active, n, "round {round}: every bean in the pan");
+            assert_eq!((rep.below_floor, rep.outside_wall, rep.in_box), (0, 0, 0));
+            assert!(
+                rig.d.hopper().exited >= n * 9 / 10 || rig.d.at() == Where::Pan,
+                "round {round}"
+            );
+            // Enter in Done resets to Idle: the pile is back, the pan empty.
+            rig.cycle.press_enter();
+            assert_eq!(rig.cycle.phase, RoastPhase::Idle);
+            rig.gate = 0.0;
+            rig.step();
+            for (i, s) in start.iter().enumerate() {
+                assert_eq!(rig.d.current(i), Some(*s), "round {round}: bean {i}");
+            }
+            assert_pile_inside_funnel(&rig.d, "after reset");
+        }
     }
 }

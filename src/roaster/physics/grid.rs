@@ -127,6 +127,7 @@ impl Grid {
     }
 
     /// Ids stored in the 3x3x3 cells around `p`, passed to `f`.
+    #[cfg(test)]
     pub fn for_each_near(&self, p: Vec3, mut f: impl FnMut(u32)) {
         let [cx, cy, cz] = self.cell_coords(p);
         for y in cy.saturating_sub(1)..=(cy + 1).min(self.dims[1] - 1) {
