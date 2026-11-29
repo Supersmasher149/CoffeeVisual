@@ -1,7 +1,7 @@
 //! Demo scene support: floor, lighting and a hand-written orbit camera.
 //!
 //! Left-drag orbits, scroll zooms, `F`/`B`/`L`/`R` snap to the front, rear,
-//! left and right views and `T` to a three-quarter view. Setting the
+//! left and right views and `T` to a three-quarter view; `G` flies in to the coffee bean. Setting the
 //! environment variable `COFFEEVISUAL_SHOTS=<dir>` makes the app save a
 //! screenshot of each standard view into `<dir>` and exit.
 
@@ -38,6 +38,12 @@ struct OrbitCamera {
     target_radius: f32,
     target_focus: Vec3,
 }
+
+/// Closest zoom distance, small enough to inspect a real-size coffee bean.
+const MIN_RADIUS: f32 = 0.04;
+
+/// Orbit distance used by the `G` key to frame the bean.
+const BEAN_VIEW_RADIUS: f32 = 0.12;
 
 const FOCUS: Vec3 = Vec3::new(0.25, 0.95, 0.1);
 
@@ -92,6 +98,7 @@ fn spawn_stage(
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             fov: 40f32.to_radians(),
+            near: 0.005,
             ..default()
         }),
         Transform::default(),
@@ -132,7 +139,13 @@ fn orbit_input(
             MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
         };
         if lines != 0.0 {
-            c.target_radius = (c.target_radius * (1.0 - lines * 0.08)).clamp(1.2, 16.0);
+            c.target_radius = (c.target_radius * (1.0 - lines * 0.08)).clamp(MIN_RADIUS, 16.0);
+        }
+        if keys.just_pressed(KeyCode::KeyG) {
+            // Fly in close to the real-size bean.
+            c.target_focus = crate::BEAN_POSITION;
+            c.target_radius = BEAN_VIEW_RADIUS;
+            c.target_pitch = 0.35;
         }
         let snap = [
             (KeyCode::KeyF, 0.0),
@@ -147,6 +160,7 @@ fn orbit_input(
                 c.target_yaw = c.yaw + wrap_angle(yaw - c.yaw);
                 c.target_pitch = 0.2;
                 c.target_focus = FOCUS;
+                c.target_radius = c.target_radius.max(1.2);
             }
         }
     }
@@ -190,6 +204,9 @@ fn setup_shots(mut commands: Commands) {
             ("rear", PI, 0.12, 5.6, f),
             ("three_quarter", 0.6, 0.22, 5.6, f),
             ("console", -0.15, 0.35, 1.5, Vec3::new(-0.43, 0.98, 0.5)),
+            ("default", 0.55, 0.2, 5.8, f),
+            ("bean_close", 0.3, 0.3, 0.6, Vec3::new(-1.12, 0.1, 1.04)),
+            ("bean_zoom", 0.0, 0.35, 0.12, crate::BEAN_POSITION),
             ("front_close", 0.0, 0.15, 2.4, Vec3::new(0.0, 1.2, 0.4)),
         ],
         frame: 0,
