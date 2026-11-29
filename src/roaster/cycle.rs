@@ -40,13 +40,12 @@ const COLOR_STEPS: usize = 40;
 
 // Scene geometry (metres), see parts.rs.
 const HOPPER_Z: f32 = 0.50;
-const HOPPER_BOTTOM: f32 = 1.60;
 const HOPPER_TOP: f32 = 1.9558;
 const PILE_BASE: f32 = 1.62;
 /// Pile height for [`PILE_REF_COUNT`] beans; it grows with the cube root of
 /// the count (same packing, more layers) up to [`PILE_MAX_HEIGHT`], so the
 /// pile climbs into the wider funnel instead of spilling over its neck.
-const PILE_HEIGHT: f32 = 0.10;
+const PILE_HEIGHT: f32 = 0.12;
 const PILE_REF_COUNT: f32 = 300.0;
 const PILE_MAX_HEIGHT: f32 = 0.30;
 const THROAT_Y: f32 = 1.56;
@@ -318,8 +317,22 @@ fn hash01(i: u32, salt: u32) -> f32 {
     (x >> 8) as f32 / (1u32 << 24) as f32
 }
 
+/// Radius of the funnel's inner surface at height `y`, matching the lathe
+/// profile in `parts.rs`: a straight neck up to the flare, then a curved bowl.
 fn hopper_radius(y: f32) -> f32 {
-    0.045 + (y - HOPPER_BOTTOM) / (HOPPER_TOP - HOPPER_BOTTOM) * 0.28
+    let (throat_y, rim_r, throat_r, wall) = super::parts::HOPPER_FUNNEL;
+    let flare_y = throat_y + 0.14;
+    let s = ((y + wall * 0.5 - flare_y) / (HOPPER_TOP - flare_y)).clamp(0.0, 1.0);
+    throat_r + (1.0 - (1.0 - s).sqrt()) * (rim_r - throat_r)
+}
+
+/// Half the demo bean's length: how far a bean reaches from its centre.
+const BEAN_REACH: f32 = 0.5 * 0.011 * BEAN_DEMO_SCALE;
+
+/// Largest centre radius a bean at height `y` may have and still lie inside
+/// the funnel. The cone narrows downwards, so the bean's lowest point counts.
+fn pile_limit(y: f32) -> f32 {
+    (hopper_radius(y - BEAN_REACH) - BEAN_REACH).max(0.0)
 }
 
 /// Per-bean constants chosen once at spawn.
@@ -354,7 +367,7 @@ impl Bean {
             (PILE_HEIGHT * (count as f32 / PILE_REF_COUNT).cbrt().max(1.0)).min(PILE_MAX_HEIGHT);
         let y = PILE_BASE + height * h;
         let a = hash01(i, 2) * TAU;
-        let r = hash01(i, 1).sqrt() * hopper_radius(y) * 0.7;
+        let r = hash01(i, 1).sqrt() * pile_limit(y);
         Self {
             pile: Vec3::new(r * a.cos(), y, HOPPER_Z + r * a.sin()),
             charge_rank: (h * 0.8 + 0.2 * hash01(i, 3)).clamp(0.0, 1.0),
@@ -417,7 +430,7 @@ pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean) -> Option<Pose> {
                 // The pile slowly sinks as the beans below it leave.
                 let sink = 0.05 * (w / (CHARGE_SIM / TIME_SCALE)).clamp(0.0, 1.0);
                 let y = b.pile.y - sink;
-                let k = hopper_radius(y) / hopper_radius(b.pile.y);
+                let k = pile_limit(y) / pile_limit(b.pile.y);
                 at(
                     Vec3::new(b.pile.x * k, y, HOPPER_Z + (b.pile.z - HOPPER_Z) * k),
                     0.0,
@@ -1044,23 +1057,49 @@ mod tests {
         assert!(landed.pos.y > PAN_FLOOR && landed.pos.y < PAN_FLOOR + 0.05);
     }
 
+    /// Inner radius of the real funnel mesh at `y`, from its lathe profile.
+    fn mesh_inner_radius(y: f32) -> f32 {
+        let (throat_y, rim_r, throat_r, wall) = super::super::parts::HOPPER_FUNNEL;
+        let p = super::super::parts::funnel_profile(throat_y, HOPPER_TOP, rim_r, throat_r, wall);
+        // After the outer wall and rim: the inner wall, rim to throat.
+        let inner = &p[p.len() - 13..p.len() - 1];
+        for w in inner.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let (lo, hi) = if a.y < b.y { (a, b) } else { (b, a) };
+            if y >= lo.y && y <= hi.y {
+                let t = if hi.y > lo.y {
+                    (y - lo.y) / (hi.y - lo.y)
+                } else {
+                    0.0
+                };
+                return lo.x + (hi.x - lo.x) * t;
+            }
+        }
+        panic!("y {y} outside the funnel");
+    }
+
     #[test]
-    fn hopper_pile_stays_inside_the_hopper_at_any_count() {
+    fn hopper_pile_stays_inside_the_funnel_while_draining() {
         for count in [300, DEFAULT_BEAN_COUNT, 20_000, MAX_BEAN_COUNT] {
-            for i in (0..count as u32).step_by(7) {
+            for i in (0..count as u32).step_by(3) {
                 let b = Bean::for_count(i, count);
-                let r = Vec2::new(b.pile.x, b.pile.z - HOPPER_Z).length();
-                assert!(
-                    b.pile.y >= PILE_BASE && b.pile.y <= PILE_BASE + PILE_MAX_HEIGHT,
-                    "bean {i}/{count} y {}",
-                    b.pile.y
-                );
-                // Leaves room for the bean's own half length at the wall.
-                let reach = 0.5 * 0.011 * BEAN_DEMO_SCALE;
-                assert!(
-                    r + reach < hopper_radius(b.pile.y),
-                    "bean {i}/{count} r {r}"
-                );
+                for step in 0..=20 {
+                    let e = CHARGE_SIM * step as f32 / 20.0 * 0.999;
+                    // Only the standing pile: before the bean's gate release.
+                    let w = e / TIME_SCALE;
+                    if w >= GATE_DELAY + b.charge_rank * RELEASE_SPREAD {
+                        continue;
+                    }
+                    let p = bean_pose(RoastPhase::Charge, e, &b).unwrap().pos;
+                    let r = Vec2::new(p.x, p.z - HOPPER_Z).length();
+                    assert!(p.y <= PILE_BASE + PILE_MAX_HEIGHT);
+                    let wall = mesh_inner_radius((p.y - BEAN_REACH).max(1.60));
+                    assert!(
+                        r + BEAN_REACH <= wall + 1e-4,
+                        "bean {i}/{count} t={e} r {r} y {} wall {wall}",
+                        p.y
+                    );
+                }
             }
         }
     }

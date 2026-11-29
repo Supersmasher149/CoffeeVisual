@@ -118,7 +118,13 @@ fn ball(r: f32) -> Mesh {
 }
 
 /// Profile of a hollow funnel: a narrow throat flaring into a shallow bowl.
-fn funnel_profile(throat_y: f32, rim_y: f32, rim_r: f32, throat_r: f32, wall: f32) -> Vec<Vec2> {
+pub(super) fn funnel_profile(
+    throat_y: f32,
+    rim_y: f32,
+    rim_r: f32,
+    throat_r: f32,
+    wall: f32,
+) -> Vec<Vec2> {
     let steps = 10;
     let flare_y = throat_y + 0.14;
     let curve = |r: f32| {
@@ -402,13 +408,25 @@ fn drum(b: &mut Builder, root: usize) {
     }
 }
 
+/// Hopper funnel dimensions: throat y, rim radius, throat radius, wall.
+pub(super) const HOPPER_FUNNEL: (f32, f32, f32, f32) = (1.60, 0.325, 0.045, 0.008);
+
 fn hopper(b: &mut Builder, root: usize) {
     let hop = b.node("Hopper", root, at(0.0, 0.0, HOPPER_Z));
     b.part(
         "HopperFunnel",
         hop,
         Transform::IDENTITY,
-        lathe(&funnel_profile(1.60, HOPPER_TOP, 0.325, 0.045, 0.008), 48),
+        lathe(
+            &funnel_profile(
+                HOPPER_FUNNEL.0,
+                HOPPER_TOP,
+                HOPPER_FUNNEL.1,
+                HOPPER_FUNNEL.2,
+                HOPPER_FUNNEL.3,
+            ),
+            48,
+        ),
         Mat::Black,
     );
     // Housing that carries the throat onto the front plate.
