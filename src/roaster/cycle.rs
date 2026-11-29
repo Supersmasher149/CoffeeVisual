@@ -857,12 +857,19 @@ fn record(
     plan: Option<ResMut<RecordPlan>>,
     mut cycle: ResMut<RoastCycle>,
     mut cams: Query<&mut super::demo::OrbitCamera>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let Some(mut plan) = plan else { return };
     plan.frame += 1;
     let f = plan.frame;
+    if f == 1 && plan.clip_phase.is_some() {
+        // Clips use a small window so the frames stay small on disk.
+        for mut w in &mut windows {
+            w.resolution.set(640.0, 360.0);
+        }
+    }
     if f == 2 {
         for mut c in &mut cams {
             if plan.clip_phase.is_some() {

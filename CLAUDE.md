@@ -52,8 +52,19 @@ All are read at startup (`cycle.rs`, except `COFFEEVISUAL_SHOTS` in `demo.rs`).
 
 - `COFFEEVISUAL_BEANS=<n>`: bean count. Default 3,000; unset, invalid or 0 falls back to the default; values above 200,000 are clamped. The hopper pile height scales with the count.
 - `COFFEEVISUAL_BENCH=<seconds>`: benchmark mode. Starts the cycle, holds one busy phase (`COFFEEVISUAL_BENCH_PHASE=cool` (default), `charge` or `drop`), turns vsync off, skips 60 warm-up frames, prints a `BENCH_TICK` line every second and one `BENCH_SUMMARY` line (avg fps, 1%-low fps, frame ms, bean animation ms), then exits.
+- `COFFEEVISUAL_PHYSICS=off|custom|engine`: experimental real physics for the beans (see "Bean physics experiment" below). Default `off` keeps the scripted beans exactly. `engine` needs `--features physics-engine`, otherwise it falls back to `off` with a warning.
 - `COFFEEVISUAL_RECORD=<dir>`: runs one full cycle at a fixed 15 fps of virtual time, saves every frame as `<dir>/fNNNNN.png`, then exits.
 - `COFFEEVISUAL_SHOTS=<dir>`: saves a screenshot of each standard view into `<dir>` and exits.
+- `COFFEEVISUAL_RECORD_PHASE=drop|cool|charge`, `COFFEEVISUAL_RECORD_SECS=<n>`, `COFFEEVISUAL_RECORD_FPS=<n>` (with `COFFEEVISUAL_RECORD`): clip mode. Starts in that phase with a close-up of the cooling pan in a small window, records `n` seconds, exits.
+
+## Bean physics experiment
+
+Behind `COFFEEVISUAL_PHYSICS`; the scripted beans stay the default. With a mode on, the beans are simulated from the moment they leave the discharge door (Drop) through Cool and Done; every other phase keeps the scripted poses (Roast stays hidden). `cycle.rs` still owns bean colour and the bean entities; during simulated phases `animate_beans` only recolours and `physics/` poses and shows them. `src/roaster/physics/`:
+
+- `custom` (`sim.rs`, `grid.rs`, `geometry.rs`): no extra crates. Each bean is a sphere (r about 9 mm, +-8%), position-based dynamics, 4 sub-steps of 2 projection rounds in `FixedUpdate` (64 Hz), uniform counting-sort grid for bean-bean contacts, restitution, position-level Coulomb friction, sleeping. Analytic colliders in the pan frame: floor, wall cylinder, hub cylinder, dome sphere and the agitator's two bars and four blades as oriented boxes driven by `AgitatorAngle`. `geometry.rs` and `grid.rs` are pure and unit-tested. The Charge/hopper phase is not simulated.
+- `engine` (`engine.rs`, feature `physics-engine`, avian3d 0.6.1, the newest release for Bevy 0.18; 0.7 needs Bevy 0.19): same pour, same pan as static colliders plus one kinematic agitator body; beans are dynamic sphere bodies spawned as they leave the door and the visible beans copy their transforms. Building it compiles avian3d (about 4 GB more in `target/`).
+- Both share `door_state` (a 12-column lattice at the door so a 700 beans/s pour does not overlap itself) and print a `PHYS_TICK` stability line each second in bench mode (beans below the floor, outside the wall, inside an arm, max speed). `BENCH_SUMMARY` gains `physics_ms` (per rendered frame).
+- Physics modes cap `Time<Virtual>` catch-up at 100 ms so a slow simulation slows down instead of spiralling.
 
 ## Performance
 
