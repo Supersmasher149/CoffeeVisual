@@ -29,8 +29,9 @@ const TURNING_POINT_SIM: f32 = 70.0;
 const DROP_TEMP: f32 = 205.0;
 const FIRST_CRACK_TEMP: f32 = 196.0;
 
-/// Default number of beans; beans in the hidden drum are simply hidden.
-const DEFAULT_BEAN_COUNT: usize = 300;
+/// Default number of beans (a demo-scale batch; a real 12 kg one is ~80,000).
+/// Beans in the hidden drum are simply hidden.
+const DEFAULT_BEAN_COUNT: usize = 3_000;
 /// Hard ceiling for `COFFEEVISUAL_BEANS`, so a typo cannot spawn millions.
 const MAX_BEAN_COUNT: usize = 200_000;
 /// Beans are drawn this much bigger than life (11 mm) so they read on screen.
@@ -42,7 +43,12 @@ const HOPPER_Z: f32 = 0.50;
 const HOPPER_BOTTOM: f32 = 1.60;
 const HOPPER_TOP: f32 = 1.9558;
 const PILE_BASE: f32 = 1.62;
+/// Pile height for [`PILE_REF_COUNT`] beans; it grows with the cube root of
+/// the count (same packing, more layers) up to [`PILE_MAX_HEIGHT`], so the
+/// pile climbs into the wider funnel instead of spilling over its neck.
 const PILE_HEIGHT: f32 = 0.10;
+const PILE_REF_COUNT: f32 = 300.0;
+const PILE_MAX_HEIGHT: f32 = 0.30;
 const THROAT_Y: f32 = 1.56;
 const DOOR_POS: Vec3 = Vec3::new(0.0, 1.07, 0.43);
 const PAN_Z: f32 = 0.795;
@@ -342,10 +348,17 @@ pub struct Bean {
 
 impl Bean {
     pub fn new(i: u32) -> Self {
+        Self::for_count(i, DEFAULT_BEAN_COUNT)
+    }
+
+    /// Bean `i` of a batch of `count`; the hopper pile is taller for more beans.
+    pub fn for_count(i: u32, count: usize) -> Self {
         let h = hash01(i, 0);
-        let y = PILE_BASE + PILE_HEIGHT * h;
+        let height =
+            (PILE_HEIGHT * (count as f32 / PILE_REF_COUNT).cbrt().max(1.0)).min(PILE_MAX_HEIGHT);
+        let y = PILE_BASE + height * h;
         let a = hash01(i, 2) * TAU;
-        let r = hash01(i, 1).sqrt() * hopper_radius(y) * 0.85;
+        let r = hash01(i, 1).sqrt() * hopper_radius(y) * 0.7;
         Self {
             pile: Vec3::new(r * a.cos(), y, HOPPER_Z + r * a.sin()),
             charge_rank: (h * 0.8 + 0.2 * hash01(i, 3)).clamp(0.0, 1.0),
@@ -495,8 +508,9 @@ fn spawn_beans(
         })
         .collect();
     let mesh = meshes.add(crate::bean::coffee_bean_mesh(20, 14));
-    for i in 0..bean_count() {
-        let bean = Bean::new(i as u32);
+    let count = bean_count();
+    for i in 0..count {
+        let bean = Bean::for_count(i as u32, count);
         commands.spawn((
             Name::new("RoastBean"),
             bean,
@@ -1032,6 +1046,27 @@ mod tests {
         );
         let landed = bean_pose(RoastPhase::Drop, DROP_SIM, &b).unwrap();
         assert!(landed.pos.y > PAN_FLOOR && landed.pos.y < PAN_FLOOR + 0.05);
+    }
+
+    #[test]
+    fn hopper_pile_stays_inside_the_hopper_at_any_count() {
+        for count in [300, DEFAULT_BEAN_COUNT, 20_000, MAX_BEAN_COUNT] {
+            for i in (0..count as u32).step_by(7) {
+                let b = Bean::for_count(i, count);
+                let r = Vec2::new(b.pile.x, b.pile.z - HOPPER_Z).length();
+                assert!(
+                    b.pile.y >= PILE_BASE && b.pile.y <= PILE_BASE + PILE_MAX_HEIGHT,
+                    "bean {i}/{count} y {}",
+                    b.pile.y
+                );
+                // Leaves room for the bean's own half length at the wall.
+                let reach = 0.5 * 0.011 * BEAN_DEMO_SCALE;
+                assert!(
+                    r + reach < hopper_radius(b.pile.y),
+                    "bean {i}/{count} r {r}"
+                );
+            }
+        }
     }
 
     #[test]
