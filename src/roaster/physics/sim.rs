@@ -366,7 +366,7 @@ impl Sim {
             self.rot[i] = q.normalize();
             if touching && speed < 0.06 {
                 let f = self.rot[i] * Vec3::X;
-                let flat = Quat::from_rotation_y(f.z.atan2(f.x) * -1.0);
+                let flat = Quat::from_rotation_y(-f.z.atan2(f.x));
                 self.rot[i] = self.rot[i].slerp(flat, (10.0 * dt).min(1.0));
             }
         }
