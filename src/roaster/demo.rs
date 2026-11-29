@@ -28,7 +28,7 @@ impl Plugin for DemoPlugin {
 
 /// Orbit camera state. `yaw` 0 looks at the roaster's front from +Z.
 #[derive(Component)]
-struct OrbitCamera {
+pub(super) struct OrbitCamera {
     focus: Vec3,
     yaw: f32,
     pitch: f32,
@@ -113,6 +113,16 @@ fn spawn_stage(
             target_focus: FOCUS,
         },
     ));
+}
+
+impl OrbitCamera {
+    /// Jumps straight to a view (used by the cycle's recording mode).
+    pub(super) fn set_view(&mut self, yaw: f32, pitch: f32, radius: f32, focus: Vec3) {
+        (self.yaw, self.target_yaw) = (yaw, yaw);
+        (self.pitch, self.target_pitch) = (pitch, pitch);
+        (self.radius, self.target_radius) = (radius, radius);
+        (self.focus, self.target_focus) = (focus, focus);
+    }
 }
 
 fn wrap_angle(a: f32) -> f32 {

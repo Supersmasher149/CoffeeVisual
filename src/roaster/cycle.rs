@@ -657,10 +657,65 @@ fn update_ui(
     }
 }
 
+/// `COFFEEVISUAL_RECORD=<dir>`: runs one full cycle at a fixed 15 frames per
+/// second of virtual time, saving every frame as a PNG, then exits.
+#[derive(Resource)]
+struct RecordPlan {
+    dir: String,
+    frame: u32,
+    done_at: Option<u32>,
+}
+
+const RECORD_FPS: f64 = 15.0;
+
+fn record(
+    mut commands: Commands,
+    plan: Option<ResMut<RecordPlan>>,
+    mut cycle: ResMut<RoastCycle>,
+    mut cams: Query<&mut super::demo::OrbitCamera>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    let Some(mut plan) = plan else { return };
+    plan.frame += 1;
+    let f = plan.frame;
+    if f == 2 {
+        for mut c in &mut cams {
+            c.set_view(0.45, 0.4, 3.3, Vec3::new(0.0, 1.2, 0.45));
+        }
+    }
+    if f == 40 && cycle.phase == RoastPhase::Idle {
+        cycle.press_enter();
+    }
+    if f >= 30 {
+        let path = format!("{}/f{:05}.png", plan.dir, f - 30);
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path));
+    }
+    if cycle.phase == RoastPhase::Done && plan.done_at.is_none() {
+        plan.done_at = Some(f);
+    }
+    if plan.done_at.is_some_and(|d| f > d + 45) {
+        exit.write(AppExit::Success);
+    }
+}
+
 pub struct CyclePlugin;
 
 impl Plugin for CyclePlugin {
     fn build(&self, app: &mut App) {
+        if let Ok(dir) = std::env::var("COFFEEVISUAL_RECORD") {
+            app.insert_resource(RecordPlan {
+                dir,
+                frame: 0,
+                done_at: None,
+            })
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f64(1.0 / RECORD_FPS),
+            ))
+            .add_systems(Update, record.before(drive_cycle));
+        }
         app.init_resource::<RoastCycle>()
             .add_systems(Startup, (spawn_beans, spawn_ui))
             .add_systems(Update, (drive_cycle, animate_beans, update_ui).chain());
