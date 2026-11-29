@@ -29,8 +29,10 @@ const TURNING_POINT_SIM: f32 = 70.0;
 const DROP_TEMP: f32 = 205.0;
 const FIRST_CRACK_TEMP: f32 = 196.0;
 
-/// Number of beans; beans in the hidden drum are simply hidden.
-const BEAN_COUNT: usize = 300;
+/// Default number of beans; beans in the hidden drum are simply hidden.
+const DEFAULT_BEAN_COUNT: usize = 300;
+/// Hard ceiling for `COFFEEVISUAL_BEANS`, so a typo cannot spawn millions.
+const MAX_BEAN_COUNT: usize = 200_000;
 /// Beans are drawn this much bigger than life (11 mm) so they read on screen.
 const BEAN_DEMO_SCALE: f32 = 2.5;
 const COLOR_STEPS: usize = 40;
@@ -463,6 +465,19 @@ pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean) -> Option<Pose> {
 #[derive(Resource)]
 struct BeanMaterials(Vec<Handle<StandardMaterial>>);
 
+/// Bean count from the `COFFEEVISUAL_BEANS` value: the default when unset,
+/// invalid or 0, otherwise clamped to [`MAX_BEAN_COUNT`].
+pub fn parse_bean_count(raw: Option<&str>) -> usize {
+    match raw.and_then(|v| v.trim().parse::<usize>().ok()) {
+        None | Some(0) => DEFAULT_BEAN_COUNT,
+        Some(n) => n.min(MAX_BEAN_COUNT),
+    }
+}
+
+fn bean_count() -> usize {
+    parse_bean_count(std::env::var("COFFEEVISUAL_BEANS").ok().as_deref())
+}
+
 fn spawn_beans(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -480,7 +495,7 @@ fn spawn_beans(
         })
         .collect();
     let mesh = meshes.add(crate::bean::coffee_bean_mesh(20, 14));
-    for i in 0..BEAN_COUNT {
+    for i in 0..bean_count() {
         let bean = Bean::new(i as u32);
         commands.spawn((
             Name::new("RoastBean"),
@@ -503,7 +518,9 @@ fn animate_beans(
         &mut Visibility,
         &mut MeshMaterial3d<StandardMaterial>,
     )>,
+    bench: Option<ResMut<BenchPlan>>,
 ) {
+    let started = bench.as_ref().map(|_| std::time::Instant::now());
     for (mut bean, mut t, mut vis, mut mat) in &mut q {
         let Some(p) = bean_pose(cycle.phase, cycle.elapsed, &bean) else {
             if *vis != Visibility::Hidden {
@@ -522,6 +539,9 @@ fn animate_beans(
             bean.mat = idx;
             mat.0 = pool.0[idx].clone();
         }
+    }
+    if let (Some(mut b), Some(t0)) = (bench, started) {
+        b.animate_ms += t0.elapsed().as_secs_f64() * 1000.0;
     }
 }
 
@@ -701,6 +721,112 @@ fn record(
     }
 }
 
+/// `COFFEEVISUAL_BENCH=<seconds>`: starts the cycle at once, holds one busy
+/// phase (`COFFEEVISUAL_BENCH_PHASE` = cool (default) | charge | drop), logs
+/// frame-time stats every second, prints one summary line and exits.
+/// Vsync is off so the numbers are not capped at the display rate.
+#[derive(Resource)]
+struct BenchPlan {
+    secs: f64,
+    phase: RoastPhase,
+    beans: usize,
+    frame: u32,
+    started: Option<std::time::Instant>,
+    last_log: f64,
+    /// Frame times in ms since the run began.
+    frames: Vec<f32>,
+    window_frames: u32,
+    window_max_ms: f32,
+    /// Wall ms spent inside `animate_beans` (whole run and current window).
+    animate_ms: f64,
+    animate_window_ms: f64,
+}
+
+/// Frames to let the scene and pipelines warm up before measuring.
+const BENCH_WARMUP_FRAMES: u32 = 60;
+
+fn bench_setup(mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    for mut w in &mut windows {
+        w.present_mode = bevy::window::PresentMode::AutoNoVsync;
+    }
+}
+
+fn bench(
+    plan: Option<ResMut<BenchPlan>>,
+    time: Res<Time<Real>>,
+    mut cycle: ResMut<RoastCycle>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(mut plan) = plan else { return };
+    plan.frame += 1;
+    if cycle.phase != plan.phase {
+        // Jump to (and loop in) the phase under test.
+        cycle.enter(plan.phase);
+    }
+    if plan.frame < BENCH_WARMUP_FRAMES {
+        return;
+    }
+    let t0 = *plan.started.get_or_insert_with(std::time::Instant::now);
+    let ms = time.delta_secs() * 1000.0;
+    plan.frames.push(ms);
+    plan.window_frames += 1;
+    plan.window_max_ms = plan.window_max_ms.max(ms);
+    let now = t0.elapsed().as_secs_f64();
+    if now - plan.last_log >= 1.0 {
+        let dt = now - plan.last_log;
+        println!(
+            "BENCH_TICK t={now:.0} fps={:.1} max_ms={:.1} animate_ms={:.3}",
+            plan.window_frames as f64 / dt,
+            plan.window_max_ms,
+            plan.animate_window_ms_per_frame(),
+        );
+        plan.last_log = now;
+        plan.window_frames = 0;
+        plan.window_max_ms = 0.0;
+        plan.animate_window_ms = plan.animate_ms;
+    }
+    if now >= plan.secs {
+        println!("{}", plan.summary());
+        exit.write(AppExit::Success);
+    }
+}
+
+impl BenchPlan {
+    fn animate_window_ms_per_frame(&self) -> f64 {
+        (self.animate_ms - self.animate_window_ms) / self.window_frames.max(1) as f64
+    }
+
+    /// One line: beans, avg fps, 1%-low fps, avg and max frame ms, animate ms.
+    fn summary(&self) -> String {
+        let n = self.frames.len().max(1);
+        let total: f32 = self.frames.iter().sum();
+        let avg_ms = total / n as f32;
+        let mut sorted = self.frames.clone();
+        sorted.sort_by(|a, b| b.total_cmp(a));
+        let worst = &sorted[..(n / 100).max(1).min(sorted.len())];
+        let low_ms = worst.iter().sum::<f32>() / worst.len().max(1) as f32;
+        format!(
+            "BENCH_SUMMARY beans={} phase={} frames={} avg_fps={:.1} low1_fps={:.1} avg_ms={:.2} max_ms={:.2} animate_ms={:.3}",
+            self.beans,
+            self.phase.name(),
+            n,
+            1000.0 / avg_ms.max(1e-6),
+            1000.0 / low_ms.max(1e-6),
+            avg_ms,
+            sorted.first().copied().unwrap_or(0.0),
+            self.animate_ms / (self.frame.saturating_sub(BENCH_WARMUP_FRAMES) as f64).max(1.0),
+        )
+    }
+}
+
+fn bench_phase(raw: Option<&str>) -> RoastPhase {
+    match raw.map(str::to_ascii_lowercase).as_deref() {
+        Some("charge") => RoastPhase::Charge,
+        Some("drop") => RoastPhase::Drop,
+        _ => RoastPhase::Cool,
+    }
+}
+
 pub struct CyclePlugin;
 
 impl Plugin for CyclePlugin {
@@ -715,6 +841,28 @@ impl Plugin for CyclePlugin {
                 std::time::Duration::from_secs_f64(1.0 / RECORD_FPS),
             ))
             .add_systems(Update, record.before(drive_cycle));
+        }
+        if let Some(secs) = std::env::var("COFFEEVISUAL_BENCH")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|s| *s > 0.0)
+        {
+            let phase = bench_phase(std::env::var("COFFEEVISUAL_BENCH_PHASE").ok().as_deref());
+            app.insert_resource(BenchPlan {
+                secs,
+                phase,
+                beans: bean_count(),
+                frame: 0,
+                started: None,
+                last_log: 0.0,
+                frames: Vec::new(),
+                window_frames: 0,
+                window_max_ms: 0.0,
+                animate_ms: 0.0,
+                animate_window_ms: 0.0,
+            })
+            .add_systems(Startup, bench_setup)
+            .add_systems(Update, bench.after(drive_cycle).before(animate_beans));
         }
         app.init_resource::<RoastCycle>()
             .add_systems(Startup, (spawn_beans, spawn_ui))
@@ -888,7 +1036,7 @@ mod tests {
 
     #[test]
     fn beans_stay_inside_the_pan_and_above_the_floor() {
-        for i in 0..BEAN_COUNT as u32 {
+        for i in 0..DEFAULT_BEAN_COUNT as u32 {
             let b = Bean::new(i);
             let mut e = 0.0;
             while e <= COOL_SIM {
@@ -898,6 +1046,23 @@ mod tests {
                 e += 6.0;
             }
         }
+    }
+
+    #[test]
+    fn bean_count_parsing_and_clamping() {
+        assert_eq!(parse_bean_count(None), DEFAULT_BEAN_COUNT);
+        assert_eq!(parse_bean_count(Some("")), DEFAULT_BEAN_COUNT);
+        assert_eq!(parse_bean_count(Some("abc")), DEFAULT_BEAN_COUNT);
+        assert_eq!(parse_bean_count(Some("-5")), DEFAULT_BEAN_COUNT);
+        assert_eq!(parse_bean_count(Some("0")), DEFAULT_BEAN_COUNT);
+        assert_eq!(parse_bean_count(Some("3000")), 3000);
+        assert_eq!(parse_bean_count(Some(" 1000 ")), 1000);
+        assert_eq!(parse_bean_count(Some("200000")), MAX_BEAN_COUNT);
+        assert_eq!(parse_bean_count(Some("99999999")), MAX_BEAN_COUNT);
+        assert_eq!(
+            parse_bean_count(Some("99999999999999999999999")),
+            DEFAULT_BEAN_COUNT
+        );
     }
 
     #[test]
