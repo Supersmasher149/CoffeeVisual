@@ -644,7 +644,7 @@ fn cooling_pan(b: &mut Builder, root: usize) {
         Mat::Brass,
     );
     for k in 0..2 {
-        let yaw = Quat::from_rotation_y(FRAC_PI_2 * k as f32 + 0.3);
+        let yaw = Quat::from_rotation_y(FRAC_PI_2 * k as f32 + AGITATOR_ARM_YAW);
         b.part(
             "AgitatorArm",
             ag,
@@ -664,6 +664,10 @@ fn cooling_pan(b: &mut Builder, root: usize) {
         }
     }
 }
+
+/// Rest yaw of the first agitator bar; the two bars cross at 90 degrees, so
+/// the four arms are at this yaw plus multiples of a quarter turn.
+pub const AGITATOR_ARM_YAW: f32 = 0.3;
 
 fn console(b: &mut Builder, root: usize) {
     let x = -0.433;

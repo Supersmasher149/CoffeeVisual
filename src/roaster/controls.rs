@@ -78,6 +78,12 @@ impl RoasterControls {
 }
 
 const AGITATOR_SPEED: f32 = 0.9; // rad/s
+
+/// Total angle the agitator has turned since startup (radians, only grows
+/// while it runs; the arm positions are this plus the arms' rest yaw). The
+/// beans read it so they move with the real arms, not a separate clock.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct AgitatorAngle(pub f32);
 const DRUM_SPEED: f32 = 1.4; // rad/s
 /// Spring rate (1/s) for gates and trier: ~0.5 s to settle.
 const JOINT_OMEGA: f32 = 10.0;
@@ -145,7 +151,7 @@ struct Joint {
 
 /// Current angular speed of a spinning part.
 #[derive(Component)]
-struct Rotor {
+pub(super) struct Rotor {
     speed: f32,
     vel: f32,
 }
@@ -183,6 +189,7 @@ impl Plugin for ControlsPlugin {
             app.add_plugins(MeshPickingPlugin);
         }
         app.init_resource::<RoasterControls>()
+            .init_resource::<AgitatorAngle>()
             .init_resource::<HighlightCache>()
             .init_resource::<DragGuard>()
             .add_message::<RoasterCommand>()
@@ -256,11 +263,12 @@ fn drive_joints(
     }
 }
 
-type RotorItem = (&'static mut Rotor, &'static mut Transform);
+pub(super) type RotorItem = (&'static mut Rotor, &'static mut Transform);
 
-fn drive_rotors(
+pub(super) fn drive_rotors(
     time: Res<Time>,
     c: Res<RoasterControls>,
+    mut angle: ResMut<AgitatorAngle>,
     mut drum: Query<RotorItem, (With<Drum>, Without<Agitator>)>,
     mut agitator: Query<RotorItem, (With<Agitator>, Without<Drum>)>,
 ) {
@@ -277,6 +285,7 @@ fn drive_rotors(
     for (mut r, mut t) in &mut agitator {
         let a = step(&mut r, c.agitator_running, AGITATOR_SPEED);
         t.rotate_y(a);
+        angle.0 += a;
     }
 }
 

@@ -9,9 +9,10 @@
 //! Keys: `Enter` starts the cycle, skips to the next phase, or resets after
 //! `Done`; `Esc` aborts with an emergency stop.
 
-use super::controls::{RoasterCommand, RoasterControls};
+use super::controls::{AgitatorAngle, RoasterCommand, RoasterControls, drive_rotors};
+use super::parts::AGITATOR_ARM_YAW;
 use bevy::prelude::*;
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Simulated seconds per wall-clock second. A 9-minute roast takes 45 s.
 pub const TIME_SCALE: f32 = 12.0;
@@ -60,6 +61,13 @@ const RELEASE_SPREAD: f32 = 3.6;
 const FALL_TIME: f32 = 0.45;
 const SPREAD_TIME: f32 = 3.0;
 const SWIRL_SPEED: f32 = 0.9; // rad/s, matches the agitator
+
+// The agitator has four arms a quarter turn apart (two crossed bars).
+const ARM_PERIOD: f32 = FRAC_PI_2;
+/// Half the arm's thickness, and the reach of a blade sideways from the arm
+/// line where blades sit (about r = 0.27 to 0.34 m from the pan centre).
+const ARM_HALF_THICK: f32 = 0.011;
+const BLADE_HALF_WIDTH: f32 = 0.047;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum RoastPhase {
@@ -352,6 +360,14 @@ pub struct Bean {
     final_r: f32,
     stack: f32,
     swirl: f32,
+    /// How far (as a share of the free gap) the arm shoves it ahead, and how
+    /// much it wobbles ahead of the arm while carried.
+    slip: f32,
+    wob: f32,
+    /// Widest arm clearance angle over the radii this bean will visit.
+    m_cap: f32,
+    /// Agitator angle when it landed in the pan; NaN while not landed.
+    phi_land: f32,
     phase: f32,
     roast_var: f32,
     yaw: f32,
@@ -368,16 +384,25 @@ impl Bean {
         let y = PILE_BASE + height * h;
         let a = hash01(i, 2) * TAU;
         let r = hash01(i, 1).sqrt() * pile_limit(y);
+        let land_r = 0.28 + 0.08 * hash01(i, 7);
+        let final_r = 0.08 + (PAN_BEAN_R - 0.08) * hash01(i, 8).sqrt();
+        let m_cap = (0..=8)
+            .map(|k| arm_margin(land_r + (final_r - land_r) * k as f32 / 8.0))
+            .fold(0.0, f32::max);
         Self {
             pile: Vec3::new(r * a.cos(), y, HOPPER_Z + r * a.sin()),
             charge_rank: (h * 0.8 + 0.2 * hash01(i, 3)).clamp(0.0, 1.0),
             drop_rank: hash01(i, 4),
             door_x: (hash01(i, 5) - 0.5) * 0.08,
             land_theta: -std::f32::consts::FRAC_PI_2 + (hash01(i, 6) - 0.5) * 0.9,
-            land_r: 0.28 + 0.08 * hash01(i, 7),
-            final_r: 0.08 + (PAN_BEAN_R - 0.08) * hash01(i, 8).sqrt(),
+            land_r,
+            final_r,
             stack: hash01(i, 9).powi(3),
             swirl: 0.7 + 0.6 * hash01(i, 10),
+            slip: hash01(i, 14),
+            wob: hash01(i, 15),
+            m_cap,
+            phi_land: f32::NAN,
             phase: hash01(i, 11) * TAU,
             roast_var: hash01(i, 12) - 0.5,
             yaw: hash01(i, 13) * TAU,
@@ -410,16 +435,89 @@ pub struct Pose {
     pub pos: Vec3,
     pub yaw: f32,
     pub tumble: f32,
+    /// In the pan (landed): the agitator drives it and `phi_land` matters.
+    pub landed: bool,
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Sideways reach of the arm (and its blades) at pan radius `r`, plus the
+/// bean's own half length: a bean's centre must stay this far from the arm line.
+pub fn arm_clearance(r: f32) -> f32 {
+    let blade = smoothstep(0.25, 0.27, r) - smoothstep(0.335, 0.355, r);
+    ARM_HALF_THICK + (BLADE_HALF_WIDTH - ARM_HALF_THICK) * blade + BEAN_REACH
+}
+
+/// The same as an angle about the pan centre at radius `r`.
+pub fn arm_margin(r: f32) -> f32 {
+    (arm_clearance(r) / r.max(0.05)).min(1.0).asin()
+}
+
+/// Angle (about the pan centre, turning the way the agitator does) of the
+/// arm that is `phi` into the agitator's travel; the others are `ARM_PERIOD`
+/// apart.
+pub fn arm_angle(phi: f32) -> f32 {
+    phi + AGITATOR_ARM_YAW
+}
+
+/// Where a bean lands, as an agitator-direction angle: its scripted landing
+/// spot, nudged clear of any arm that happens to be there at `phi`.
+fn landing_angle(b: &Bean, phi: f32) -> f32 {
+    let a = arm_angle(phi);
+    let g = (-b.land_theta - a)
+        .rem_euclid(ARM_PERIOD)
+        .clamp(b.m_cap, ARM_PERIOD - b.m_cap);
+    a + g
+}
+
+/// A landed bean's place in the pan, driven by the agitator's real angle
+/// `phi`. It waits where it landed until the next arm comes around, is then
+/// shoved along just ahead of that arm (running a little further ahead, by a
+/// per-bean amount), and always stays at least its clearance from every arm.
+/// It moves only as `phi` grows, so it halts with the agitator.
+fn pan_pose(b: &Bean, phi: f32, settle: f32) -> Pose {
+    let pl = if b.phi_land.is_nan() { phi } else { b.phi_land };
+    let s = (phi - pl).max(0.0);
+    // The heap spreads out as the arms stir it.
+    let spread = smoothstep(0.0, SPREAD_TIME * SWIRL_SPEED, s);
+    let r = b.land_r + (b.final_r - b.land_r) * spread;
+    let m = arm_margin(r);
+    let u_land = landing_angle(b, pl);
+    let gap = u_land - arm_angle(pl); // arm-to-bean distance at landing
+    let carried = (s - gap + m).max(0.0); // arm travel since it began pushing
+    let u = if carried > 0.0 {
+        let free = (ARM_PERIOD - 2.0 * m).max(0.0);
+        let tau = 0.3 + 0.5 * b.swirl;
+        let ahead = 0.35 * b.slip * (1.0 - (-carried / tau).exp())
+            + 0.25 * b.wob * 0.5 * (1.0 - ((2.0 + 3.0 * b.swirl) * carried).cos());
+        arm_angle(phi) + m + free * ahead
+    } else {
+        u_land
+    };
+    let theta = -u;
+    let mut pos = b.pan_point(theta, r);
+    pos.y += 0.012 * settle * (s / 0.5).min(1.0) * (7.8 * phi + b.phase).sin().max(0.0);
+    Pose {
+        pos,
+        yaw: b.yaw + (theta - b.land_theta),
+        tumble: 0.0,
+        landed: true,
+    }
 }
 
 /// Where a bean is `elapsed` simulated seconds into `phase`; `None` = hidden.
-pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean) -> Option<Pose> {
+/// `phi` is the agitator's total turned angle (see [`AgitatorAngle`]).
+pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean, phi: f32) -> Option<Pose> {
     let w = elapsed / TIME_SCALE;
     let at = |pos, tumble| {
         Some(Pose {
             pos,
             yaw: b.yaw,
             tumble,
+            landed: false,
         })
     };
     match phase {
@@ -452,11 +550,12 @@ pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean) -> Option<Pose> {
             if tau < 0.0 {
                 return None;
             }
-            let land = b.pan_point(b.land_theta, b.land_r);
             let f = tau / FALL_TIME;
             if f >= 1.0 {
-                return at(land, 0.0);
+                return Some(pan_pose(b, phi, 1.0));
             }
+            // Aim for the landing spot as it would be if it landed now.
+            let land = b.pan_point(-landing_angle(b, phi), b.land_r);
             let start = Vec3::new(b.door_x, DOOR_POS.y, DOOR_POS.z);
             let xz = start.lerp(land, f);
             let y = start.y + (land.y - start.y) * f * f;
@@ -464,22 +563,12 @@ pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean) -> Option<Pose> {
         }
         RoastPhase::Cool | RoastPhase::Done => {
             let total = COOL_SIM / TIME_SCALE;
-            let w = if phase == RoastPhase::Done { total } else { w };
-            // Beans spread out from the landing heap, then circle with the
-            // agitator, slowing as the batch settles.
-            let spread = (w / SPREAD_TIME).clamp(0.0, 1.0);
-            let spread = spread * spread * (3.0 - 2.0 * spread);
-            let r = b.land_r + (b.final_r - b.land_r) * spread;
-            let swirl = SWIRL_SPEED * b.swirl * (w - 0.35 * w * w / total);
-            let theta = b.land_theta - swirl;
-            let mut pos = b.pan_point(theta, r);
-            let settle = 1.0 - (w / total).clamp(0.0, 1.0);
-            pos.y += 0.012 * settle * (7.0 * w + b.phase).sin().max(0.0);
-            Some(Pose {
-                pos,
-                yaw: b.yaw - swirl,
-                tumble: 0.0,
-            })
+            let settle = if phase == RoastPhase::Done {
+                0.0
+            } else {
+                1.0 - (w / total).clamp(0.0, 1.0)
+            };
+            Some(pan_pose(b, phi, settle))
         }
     }
 }
@@ -534,6 +623,7 @@ fn spawn_beans(
 
 fn animate_beans(
     cycle: Res<RoastCycle>,
+    agitator: Res<AgitatorAngle>,
     pool: Res<BeanMaterials>,
     mut q: Query<(
         &mut Bean,
@@ -545,7 +635,15 @@ fn animate_beans(
 ) {
     let started = bench.as_ref().map(|_| std::time::Instant::now());
     for (mut bean, mut t, mut vis, mut mat) in &mut q {
-        let Some(p) = bean_pose(cycle.phase, cycle.elapsed, &bean) else {
+        let phi = agitator.0;
+        let pose = bean_pose(cycle.phase, cycle.elapsed, &bean, phi);
+        // Remember where the agitator was when the bean landed (a NaN
+        // `phi_land` already poses it as landing now).
+        let landed = pose.is_some_and(|p| p.landed);
+        if landed == bean.phi_land.is_nan() {
+            bean.phi_land = if landed { phi } else { f32::NAN };
+        }
+        let Some(p) = pose else {
             if *vis != Visibility::Hidden {
                 *vis = Visibility::Hidden;
             }
@@ -889,7 +987,10 @@ impl Plugin for CyclePlugin {
         }
         app.init_resource::<RoastCycle>()
             .add_systems(Startup, (spawn_beans, spawn_ui))
-            .add_systems(Update, (drive_cycle, animate_beans, update_ui).chain());
+            .add_systems(
+                Update,
+                (drive_cycle, animate_beans.after(drive_rotors), update_ui).chain(),
+            );
     }
 }
 
@@ -1047,13 +1148,13 @@ mod tests {
     #[test]
     fn beans_hidden_in_drum_visible_elsewhere() {
         let b = Bean::for_count(7, DEFAULT_BEAN_COUNT);
-        assert!(bean_pose(RoastPhase::Idle, 0.0, &b).is_some());
-        assert!(bean_pose(RoastPhase::Roast, 100.0, &b).is_none());
+        assert!(bean_pose(RoastPhase::Idle, 0.0, &b, 0.0).is_some());
+        assert!(bean_pose(RoastPhase::Roast, 100.0, &b, 0.0).is_none());
         assert!(
-            bean_pose(RoastPhase::Drop, 0.0, &b).is_none(),
+            bean_pose(RoastPhase::Drop, 0.0, &b, 0.0).is_none(),
             "before the door opens"
         );
-        let landed = bean_pose(RoastPhase::Drop, DROP_SIM, &b).unwrap();
+        let landed = bean_pose(RoastPhase::Drop, DROP_SIM, &b, 0.0).unwrap();
         assert!(landed.pos.y > PAN_FLOOR && landed.pos.y < PAN_FLOOR + 0.05);
     }
 
@@ -1090,7 +1191,7 @@ mod tests {
                     if w >= GATE_DELAY + b.charge_rank * RELEASE_SPREAD {
                         continue;
                     }
-                    let p = bean_pose(RoastPhase::Charge, e, &b).unwrap().pos;
+                    let p = bean_pose(RoastPhase::Charge, e, &b, 0.0).unwrap().pos;
                     let r = Vec2::new(p.x, p.z - HOPPER_Z).length();
                     assert!(p.y <= PILE_BASE + PILE_MAX_HEIGHT);
                     let wall = mesh_inner_radius((p.y - BEAN_REACH).max(1.60));
@@ -1104,18 +1205,117 @@ mod tests {
         }
     }
 
+    /// A bean that landed in the pan at agitator angle `phi_land`.
+    fn landed_bean(i: u32, phi_land: f32) -> Bean {
+        let mut b = Bean::for_count(i, DEFAULT_BEAN_COUNT);
+        b.phi_land = phi_land;
+        b
+    }
+
+    fn pan_polar(p: Vec3) -> (f32, f32) {
+        let (x, z) = (p.x, p.z - PAN_Z);
+        (Vec2::new(x, z).length(), -z.atan2(x)) // radius, agitator-direction angle
+    }
+
     #[test]
     fn beans_stay_inside_the_pan_and_above_the_floor() {
         for i in 0..DEFAULT_BEAN_COUNT as u32 {
-            let b = Bean::for_count(i, DEFAULT_BEAN_COUNT);
-            let mut e = 0.0;
-            while e <= COOL_SIM {
-                let p = bean_pose(RoastPhase::Cool, e, &b).unwrap().pos;
-                let r = Vec2::new(p.x, p.z - PAN_Z).length();
-                assert!(r < 0.40 && p.y >= PAN_FLOOR, "bean {i} r {r} y {}", p.y);
-                e += 6.0;
+            for k in 0..4 {
+                let b = landed_bean(i, 0.7 * k as f32);
+                let mut phi = b.phi_land;
+                while phi <= b.phi_land + 40.0 {
+                    for phase in [RoastPhase::Drop, RoastPhase::Cool, RoastPhase::Done] {
+                        let p = bean_pose(phase, DROP_SIM, &b, phi).unwrap().pos;
+                        let r = Vec2::new(p.x, p.z - PAN_Z).length();
+                        assert!(r < 0.40 && p.y >= PAN_FLOOR, "bean {i} r {r} y {}", p.y);
+                    }
+                    phi += 0.37;
+                }
             }
         }
+    }
+
+    #[test]
+    fn no_arm_ever_passes_through_a_landed_bean() {
+        for i in 0..600u32 {
+            // Land at many different agitator angles, including right on an arm.
+            for k in 0..9 {
+                let phi_land = 0.31 * k as f32 + 0.05 * (i % 7) as f32;
+                let b = landed_bean(i, phi_land);
+                let mut phi = phi_land;
+                while phi <= phi_land + 14.0 {
+                    let p = bean_pose(RoastPhase::Cool, 400.0, &b, phi).unwrap();
+                    let (r, u) = pan_polar(p.pos);
+                    for arm in 0..4 {
+                        let a = arm_angle(phi) + arm as f32 * ARM_PERIOD;
+                        let d =
+                            (u - a + std::f32::consts::PI).rem_euclid(TAU) - std::f32::consts::PI;
+                        // Sideways distance of the bean centre from the arm line.
+                        let lateral = r * d.sin().abs();
+                        assert!(
+                            d.cos() < 0.0 || lateral >= arm_clearance(r) - 2e-4,
+                            "bean {i} land {phi_land} phi {phi}: r {r} d {d} lateral {lateral}"
+                        );
+                    }
+                    phi += 0.0173;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_landed_bean_is_picked_up_by_the_next_arm_within_one_pass() {
+        let mut worst: f32 = 0.0;
+        for i in 0..300u32 {
+            for k in 0..12 {
+                let phi_land = 0.53 * k as f32;
+                let b = landed_bean(i, phi_land);
+                let start = bean_pose(RoastPhase::Drop, DROP_SIM, &b, phi_land)
+                    .unwrap()
+                    .pos;
+                // The agitator turns on; find when the bean first moves.
+                let mut phi = phi_land;
+                loop {
+                    let p = bean_pose(RoastPhase::Drop, DROP_SIM, &b, phi).unwrap().pos;
+                    if (p - start).length() > 0.002 || phi > phi_land + 3.0 * ARM_PERIOD {
+                        break;
+                    }
+                    phi += 0.005;
+                }
+                worst = worst.max(phi - phi_land);
+            }
+        }
+        // One arm pass is a quarter turn; a quarter turn is under 2 s at 0.9 rad/s.
+        assert!(worst <= ARM_PERIOD + 0.05, "waited {worst} rad");
+    }
+
+    #[test]
+    fn beans_do_not_move_while_the_agitator_is_stopped() {
+        for i in 0..300u32 {
+            let b = landed_bean(i, 0.4);
+            for phi in [0.4, 1.0, 5.3] {
+                for phase in [RoastPhase::Drop, RoastPhase::Cool, RoastPhase::Done] {
+                    let a = bean_pose(phase, DROP_SIM, &b, phi).unwrap();
+                    // Time passes, the agitator does not move.
+                    let c = bean_pose(phase, DROP_SIM, &b, phi).unwrap();
+                    assert_eq!(a.pos, c.pos);
+                }
+                // The cycle clock advancing in Cool must not move a stopped bean.
+                let a = bean_pose(RoastPhase::Cool, 100.0, &b, phi).unwrap().pos;
+                let c = bean_pose(RoastPhase::Cool, 600.0, &b, phi).unwrap().pos;
+                let drift = (a - c).length();
+                // Only the settle fade of the bob may differ, and not while stopped.
+                assert!(drift < 1e-6 || (a.x - c.x).abs() + (a.z - c.z).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn a_moving_agitator_moves_the_beans_with_it() {
+        let b = landed_bean(11, 0.0);
+        let p0 = bean_pose(RoastPhase::Cool, 400.0, &b, 0.0).unwrap().pos;
+        let p1 = bean_pose(RoastPhase::Cool, 400.0, &b, 6.0).unwrap().pos;
+        assert!((p0 - p1).length() > 0.05);
     }
 
     #[test]
