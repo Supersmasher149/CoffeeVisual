@@ -93,5 +93,5 @@ Tests live in the modules next to the code (`cargo test`, or `cargo test roaster
 ## Gotchas
 
 - Bevy's default font has no degree sign, so the temperature readout uses a plain "C".
-- The app cannot record its own screen without a focused window. Agents wanting a screenshot or clip should drive the window with `herdr-desktop`, or use `COFFEEVISUAL_RECORD` / `COFFEEVISUAL_SHOTS`.
+- The app cannot record its own screen without a focused window. For screenshots or clips, prefer `COFFEEVISUAL_RECORD` / `COFFEEVISUAL_SHOTS`: `herdr-desktop` can focus and capture the window, but its key presses do not reach the Bevy window.
 - Each git worktree builds its own ~5 GB `target/`. When disk is tight, set `CARGO_TARGET_DIR` to the main checkout's `target/` (for example `CARGO_TARGET_DIR=/Users/waltergibbons/CoffeeVisual/target`).
