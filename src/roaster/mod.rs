@@ -6,6 +6,7 @@
 //! animates the moving parts. Sizes are artistic estimates tuned to the seller
 //! envelope (X 1.0668, Y 1.9558, Z 1.9304 m, cyclone excluded).
 
+mod controls;
 mod demo;
 mod materials;
 mod mesh;
@@ -20,9 +21,8 @@ pub struct RoasterPlugin;
 
 impl Plugin for RoasterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(demo::DemoPlugin)
-            .add_systems(Startup, spawn_roaster)
-            .add_systems(Update, animate);
+        app.add_plugins((demo::DemoPlugin, controls::ControlsPlugin))
+            .add_systems(Startup, spawn_roaster);
     }
 }
 
@@ -41,13 +41,9 @@ pub struct DischargeGate;
 /// Trier pivot at the front plate.
 #[derive(Component)]
 pub struct Trier;
-/// Console push button (1..=3) pivot. Marker for future simulation hookup.
+/// Console push button (1..=3) pivot: 1 drum, 2 agitator, 3 discharge.
 #[derive(Component)]
-#[allow(dead_code)]
 pub struct ConsoleButton(pub u8);
-
-const AGITATOR_SPEED: f32 = 0.9; // rad/s
-const DRUM_SPEED: f32 = 1.4; // rad/s
 
 fn spawn_roaster(
     mut commands: Commands,
@@ -84,20 +80,6 @@ fn spawn_roaster(
             e.insert(ChildOf(entities[parent]));
         }
         entities.push(e.id());
-    }
-}
-
-/// Only the agitator and the (hidden) drum move.
-fn animate(
-    time: Res<Time>,
-    mut agitator: Query<&mut Transform, (With<Agitator>, Without<Drum>)>,
-    mut drum: Query<&mut Transform, (With<Drum>, Without<Agitator>)>,
-) {
-    for mut t in &mut agitator {
-        t.rotate_y(AGITATOR_SPEED * time.delta_secs());
-    }
-    for mut t in &mut drum {
-        t.rotate_z(DRUM_SPEED * time.delta_secs());
     }
 }
 

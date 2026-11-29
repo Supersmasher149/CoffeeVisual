@@ -1,0 +1,640 @@
+//! Working controls for the roaster: one state resource, a command message
+//! that changes it, eased animation of every moving part, mouse picking,
+//! keyboard shortcuts, lit console buttons and an on-screen help line.
+//!
+//! The roast-cycle simulation should *send* [`RoasterCommand`]s and *read*
+//! [`RoasterControls`]; it should never move the parts itself.
+
+use super::{Agitator, ConsoleButton, Drum};
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::picking::mesh_picking::MeshPickingPlugin;
+use bevy::prelude::*;
+use std::collections::HashMap;
+
+/// The single source of truth for what the roaster's moving parts are doing.
+///
+/// Every field is the *commanded* state; the parts ease toward it over a
+/// fraction of a second, so the visuals lag the resource slightly.
+/// - `hopper_gate_open`: the hopper's sliding gate is pulled out (beans may drop).
+/// - `discharge_gate_open`: the discharge door below the drum is swung open.
+/// - `trier_out`: the sampling trier is pulled out of the drum.
+/// - `drum_running` / `agitator_running`: the drum / cooling-pan stirrer motors are on.
+///
+/// Default (and after [`RoasterCommand::Reset`]): motors on, gates closed,
+/// trier in.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoasterControls {
+    pub hopper_gate_open: bool,
+    pub discharge_gate_open: bool,
+    pub trier_out: bool,
+    pub drum_running: bool,
+    pub agitator_running: bool,
+}
+
+impl Default for RoasterControls {
+    fn default() -> Self {
+        Self {
+            hopper_gate_open: false,
+            discharge_gate_open: false,
+            trier_out: false,
+            drum_running: true,
+            agitator_running: true,
+        }
+    }
+}
+
+/// A request to change [`RoasterControls`]. Send with `MessageWriter`.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoasterCommand {
+    ToggleHopperGate,
+    ToggleDischarge,
+    ToggleTrier,
+    ToggleDrum,
+    ToggleAgitator,
+    /// Stops the drum and agitator and closes both gates. The trier is left alone.
+    EmergencyStop,
+    /// Back to the startup state (see [`RoasterControls`]).
+    Reset,
+}
+
+impl RoasterControls {
+    /// Applies one command. Pure, so it is unit-tested.
+    pub fn apply(&mut self, cmd: RoasterCommand) {
+        match cmd {
+            RoasterCommand::ToggleHopperGate => self.hopper_gate_open ^= true,
+            RoasterCommand::ToggleDischarge => self.discharge_gate_open ^= true,
+            RoasterCommand::ToggleTrier => self.trier_out ^= true,
+            RoasterCommand::ToggleDrum => self.drum_running ^= true,
+            RoasterCommand::ToggleAgitator => self.agitator_running ^= true,
+            RoasterCommand::EmergencyStop => {
+                self.drum_running = false;
+                self.agitator_running = false;
+                self.hopper_gate_open = false;
+                self.discharge_gate_open = false;
+            }
+            RoasterCommand::Reset => *self = Self::default(),
+        }
+    }
+}
+
+const AGITATOR_SPEED: f32 = 0.9; // rad/s
+const DRUM_SPEED: f32 = 1.4; // rad/s
+/// Spring rate (1/s) for gates and trier: ~0.5 s to settle.
+const JOINT_OMEGA: f32 = 10.0;
+/// Spring rate for motor run-up and run-down: ~2 s.
+const MOTOR_OMEGA: f32 = 2.5;
+const PRESS_DEPTH: f32 = 0.004;
+const PRESS_TIME: f32 = 0.15;
+/// Mouse travel (px) above which a press-release is a drag, not a click.
+const DRAG_LIMIT: f32 = 6.0;
+
+/// Critically damped step of `x` (velocity `v`) toward `target`; no overshoot.
+pub fn smooth_damp(x: f32, v: f32, target: f32, omega: f32, dt: f32) -> (f32, f32) {
+    let e = (-omega * dt).exp();
+    let change = x - target;
+    let temp = (v + omega * change) * dt;
+    ((target + (change + temp) * e), (v - omega * temp) * e)
+}
+
+/// What a joint does as its progress goes 0 (closed/in) to 1 (open/out).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// Gate slides out sideways along +X.
+    HopperGate,
+    /// Door swings outward and down about its top hinge.
+    DischargeGate,
+    /// Trier slides out along its own axis (+Z).
+    Trier,
+    /// Rotary selector turns when the hopper gate opens.
+    Selector,
+}
+
+impl Kind {
+    fn target(self, c: &RoasterControls) -> f32 {
+        let on = match self {
+            Kind::HopperGate | Kind::Selector => c.hopper_gate_open,
+            Kind::DischargeGate => c.discharge_gate_open,
+            Kind::Trier => c.trier_out,
+        };
+        if on { 1.0 } else { 0.0 }
+    }
+
+    fn pose(self, rest: &Transform, p: f32) -> Transform {
+        let mut t = *rest;
+        match self {
+            Kind::HopperGate => t.translation.x += 0.05 * p,
+            Kind::DischargeGate => t.rotation = rest.rotation * Quat::from_rotation_x(-1.3 * p),
+            Kind::Trier => t.translation.z += 0.12 * p,
+            Kind::Selector => t.rotation = rest.rotation * Quat::from_rotation_z(-0.9 * p),
+        }
+        t
+    }
+}
+
+/// Transform a part had when spawned.
+#[derive(Component)]
+struct Rest(Transform);
+
+/// Eased progress of a joint.
+#[derive(Component)]
+struct Joint {
+    kind: Kind,
+    value: f32,
+    vel: f32,
+}
+
+/// Current angular speed of a spinning part.
+#[derive(Component)]
+struct Rotor {
+    speed: f32,
+    vel: f32,
+}
+
+/// Brief push-in of a clicked button; `t` is seconds since the click.
+#[derive(Component)]
+struct Press(f32);
+
+/// Per-button material so only this button's green cap lights up.
+#[derive(Component)]
+struct Lamp {
+    material: Handle<StandardMaterial>,
+    off: LinearRgba,
+}
+
+/// Remembers the original material while a part is highlighted.
+#[derive(Component)]
+struct Unhovered(Handle<StandardMaterial>);
+
+#[derive(Resource, Default)]
+struct HighlightCache(HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>);
+
+/// Mouse travel since the left button went down.
+#[derive(Resource, Default)]
+struct DragGuard(f32);
+
+#[derive(Component)]
+struct HelpText;
+
+pub struct ControlsPlugin;
+
+impl Plugin for ControlsPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<MeshPickingPlugin>() {
+            app.add_plugins(MeshPickingPlugin);
+        }
+        app.init_resource::<RoasterControls>()
+            .init_resource::<HighlightCache>()
+            .init_resource::<DragGuard>()
+            .add_message::<RoasterCommand>()
+            .add_systems(Startup, spawn_help)
+            .add_systems(PostStartup, setup_controls)
+            .add_systems(
+                Update,
+                (
+                    track_drag,
+                    keyboard,
+                    apply_commands,
+                    (
+                        drive_joints,
+                        drive_rotors,
+                        light_lamps,
+                        animate_press,
+                        update_help,
+                    ),
+                )
+                    .chain(),
+            );
+    }
+}
+
+fn track_drag(
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    mut guard: ResMut<DragGuard>,
+) {
+    if buttons.just_pressed(MouseButton::Left) {
+        guard.0 = 0.0;
+    }
+    if buttons.pressed(MouseButton::Left) {
+        guard.0 += motion.delta.length();
+    }
+}
+
+fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<RoasterCommand>) {
+    use RoasterCommand::*;
+    for (key, cmd) in [
+        (KeyCode::Digit1, ToggleHopperGate),
+        (KeyCode::Digit2, ToggleDischarge),
+        (KeyCode::Digit3, ToggleTrier),
+        (KeyCode::Digit4, ToggleDrum),
+        (KeyCode::Digit5, ToggleAgitator),
+        (KeyCode::Space, EmergencyStop),
+        (KeyCode::Backspace, Reset),
+    ] {
+        if keys.just_pressed(key) {
+            out.write(cmd);
+        }
+    }
+}
+
+fn apply_commands(mut reader: MessageReader<RoasterCommand>, mut c: ResMut<RoasterControls>) {
+    for cmd in reader.read() {
+        c.apply(*cmd);
+    }
+}
+
+fn drive_joints(
+    time: Res<Time>,
+    c: Res<RoasterControls>,
+    mut q: Query<(&mut Joint, &Rest, &mut Transform)>,
+) {
+    let dt = time.delta_secs().min(0.1);
+    for (mut j, rest, mut t) in &mut q {
+        let (v, vel) = smooth_damp(j.value, j.vel, j.kind.target(&c), JOINT_OMEGA, dt);
+        (j.value, j.vel) = (v, vel);
+        *t = j.kind.pose(&rest.0, v);
+    }
+}
+
+type RotorItem = (&'static mut Rotor, &'static mut Transform);
+
+fn drive_rotors(
+    time: Res<Time>,
+    c: Res<RoasterControls>,
+    mut drum: Query<RotorItem, (With<Drum>, Without<Agitator>)>,
+    mut agitator: Query<RotorItem, (With<Agitator>, Without<Drum>)>,
+) {
+    let dt = time.delta_secs().min(0.1);
+    let step = |r: &mut Rotor, on: bool, max: f32| {
+        let target = if on { max } else { 0.0 };
+        (r.speed, r.vel) = smooth_damp(r.speed, r.vel, target, MOTOR_OMEGA, dt);
+        r.speed * dt
+    };
+    for (mut r, mut t) in &mut drum {
+        let a = step(&mut r, c.drum_running, DRUM_SPEED);
+        t.rotate_z(a);
+    }
+    for (mut r, mut t) in &mut agitator {
+        let a = step(&mut r, c.agitator_running, AGITATOR_SPEED);
+        t.rotate_y(a);
+    }
+}
+
+fn light_lamps(
+    c: Res<RoasterControls>,
+    q: Query<(&ConsoleButton, &Lamp)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if !c.is_changed() {
+        return;
+    }
+    for (button, lamp) in &q {
+        let on = match button.0 {
+            1 => c.drum_running,
+            2 => c.agitator_running,
+            _ => c.discharge_gate_open,
+        };
+        if let Some(m) = materials.get_mut(&lamp.material) {
+            m.emissive = if on {
+                LinearRgba::rgb(0.3, 3.0, 0.6)
+            } else {
+                lamp.off
+            };
+        }
+    }
+}
+
+fn animate_press(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut q: Query<(Entity, &mut Press, &Rest, &mut Transform)>,
+) {
+    for (e, mut p, rest, mut t) in &mut q {
+        p.0 += time.delta_secs();
+        *t = rest.0;
+        t.translation += Vec3::NEG_Z * PRESS_DEPTH * press_curve(p.0);
+        if p.0 >= PRESS_TIME {
+            *t = rest.0;
+            commands.entity(e).remove::<Press>();
+        }
+    }
+}
+
+/// 0 → 1 → 0 over [`PRESS_TIME`].
+fn press_curve(t: f32) -> f32 {
+    (std::f32::consts::PI * (t / PRESS_TIME).clamp(0.0, 1.0)).sin()
+}
+
+fn spawn_help(mut commands: Commands) {
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(8.0),
+            left: Val::Px(8.0),
+            padding: UiRect::all(Val::Px(6.0)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+        Pickable::IGNORE,
+        children![(
+            HelpText,
+            Text::new(""),
+            TextFont {
+                font_size: 15.0,
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            Pickable::IGNORE,
+        )],
+    ));
+}
+
+fn update_help(c: Res<RoasterControls>, mut q: Query<&mut Text, With<HelpText>>) {
+    let f = |on: bool, a: &'static str, b: &'static str| if on { a } else { b };
+    for mut t in &mut q {
+        t.0 = format!(
+            "Click parts or console buttons, or press:\n\
+             1 hopper gate [{}]   2 discharge [{}]   3 trier [{}]\n\
+             4 drum [{}]   5 agitator [{}]\n\
+             Space emergency stop   Backspace reset\n\
+             Drag orbit, scroll zoom, F/B/L/R/T views",
+            f(c.hopper_gate_open, "open", "shut"),
+            f(c.discharge_gate_open, "open", "shut"),
+            f(c.trier_out, "out", "in"),
+            f(c.drum_running, "on", "off"),
+            f(c.agitator_running, "on", "off"),
+        );
+    }
+}
+
+/// Click handler: sends `cmd` (and pushes `press` in) unless the mouse was dragged.
+fn on_click(
+    cmd: RoasterCommand,
+    press: Option<Entity>,
+) -> impl FnMut(On<Pointer<Click>>, Res<DragGuard>, MessageWriter<RoasterCommand>, Commands) {
+    move |click, guard, mut out, mut commands| {
+        if click.button != PointerButton::Primary || guard.0 > DRAG_LIMIT {
+            return;
+        }
+        out.write(cmd);
+        if let Some(e) = press {
+            commands.entity(e).insert(Press(0.0));
+        }
+    }
+}
+
+/// Swaps every mesh under `root` to a brightened copy of its material.
+fn highlight(
+    root: Entity,
+    on: bool,
+    children: &Query<&Children>,
+    mats: &mut Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&Unhovered>)>,
+    cache: &mut HighlightCache,
+    assets: &mut Assets<StandardMaterial>,
+    commands: &mut Commands,
+) {
+    for e in children.iter_descendants(root).chain([root]) {
+        let Ok((mut m, orig)) = mats.get_mut(e) else {
+            continue;
+        };
+        if on && orig.is_none() {
+            let base = m.0.clone();
+            let lit = cache
+                .0
+                .entry(base.id())
+                .or_insert_with(|| {
+                    let mut copy = assets.get(&base).cloned().unwrap_or_default();
+                    copy.emissive += LinearRgba::rgb(0.35, 0.28, 0.08);
+                    assets.add(copy)
+                })
+                .clone();
+            commands.entity(e).insert(Unhovered(base));
+            m.0 = lit;
+        } else if !on && let Some(Unhovered(base)) = orig {
+            m.0 = base.clone();
+            commands.entity(e).remove::<Unhovered>();
+        }
+    }
+}
+
+fn hoverable(commands: &mut Commands, e: Entity) {
+    commands
+        .entity(e)
+        .observe(
+            move |_: On<Pointer<Over>>,
+                  children: Query<&Children>,
+                  mut mats: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&Unhovered>)>,
+                  mut cache: ResMut<HighlightCache>,
+                  mut assets: ResMut<Assets<StandardMaterial>>,
+                  mut commands: Commands| {
+                highlight(
+                    e,
+                    true,
+                    &children,
+                    &mut mats,
+                    &mut cache,
+                    &mut assets,
+                    &mut commands,
+                )
+            },
+        )
+        .observe(
+            move |_: On<Pointer<Out>>,
+                  children: Query<&Children>,
+                  mut mats: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&Unhovered>)>,
+                  mut cache: ResMut<HighlightCache>,
+                  mut assets: ResMut<Assets<StandardMaterial>>,
+                  mut commands: Commands| {
+                highlight(
+                    e,
+                    false,
+                    &children,
+                    &mut mats,
+                    &mut cache,
+                    &mut assets,
+                    &mut commands,
+                )
+            },
+        );
+}
+
+/// Tags the spawned part tree: rest poses, joints, rotors, lamps and pickers.
+fn setup_controls(
+    mut commands: Commands,
+    parts: Query<(Entity, &Name, &Transform)>,
+    children: Query<&Children>,
+    buttons: Query<&ConsoleButton>,
+    cap_materials: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut assets: ResMut<Assets<StandardMaterial>>,
+) {
+    use RoasterCommand::*;
+    let by_name: HashMap<&str, Entity> = parts.iter().map(|(e, n, _)| (n.as_str(), e)).collect();
+    let estop = by_name.get("EStopButton").copied();
+    for (e, name, tf) in &parts {
+        let joint = |kind| Joint {
+            kind,
+            value: 0.0,
+            vel: 0.0,
+        };
+        match name.as_str() {
+            "HopperGate" => {
+                commands
+                    .entity(e)
+                    .insert((Rest(*tf), joint(Kind::HopperGate)))
+                    .observe(on_click(ToggleHopperGate, None));
+                hoverable(&mut commands, e);
+            }
+            "DischargeGate" => {
+                commands
+                    .entity(e)
+                    .insert((Rest(*tf), joint(Kind::DischargeGate)))
+                    .observe(on_click(ToggleDischarge, None));
+                hoverable(&mut commands, e);
+            }
+            "Trier" => {
+                commands
+                    .entity(e)
+                    .insert((Rest(*tf), joint(Kind::Trier)))
+                    .observe(on_click(ToggleTrier, None));
+                hoverable(&mut commands, e);
+            }
+            "Selector" => {
+                commands
+                    .entity(e)
+                    .insert((Rest(*tf), joint(Kind::Selector)))
+                    .observe(on_click(ToggleHopperGate, Some(e)));
+                hoverable(&mut commands, e);
+            }
+            "EStopButton" | "EStopCollar" => {
+                commands.entity(e).observe(on_click(EmergencyStop, estop));
+                hoverable(&mut commands, e);
+                if name.as_str() == "EStopButton" {
+                    commands.entity(e).insert(Rest(*tf));
+                }
+            }
+            "Drum" => {
+                commands.entity(e).insert(Rotor {
+                    speed: DRUM_SPEED,
+                    vel: 0.0,
+                });
+            }
+            "Agitator" => {
+                commands.entity(e).insert(Rotor {
+                    speed: AGITATOR_SPEED,
+                    vel: 0.0,
+                });
+            }
+            _ => {
+                let Ok(button) = buttons.get(e) else { continue };
+                let cmd = match button.0 {
+                    1 => ToggleDrum,
+                    2 => ToggleAgitator,
+                    _ => ToggleDischarge,
+                };
+                commands
+                    .entity(e)
+                    .insert(Rest(*tf))
+                    .observe(on_click(cmd, Some(e)));
+                // Give the green cap its own material so it can light up alone.
+                for d in children.iter_descendants(e) {
+                    let is_cap = parts
+                        .get(d)
+                        .is_ok_and(|(_, n, _)| n.as_str() == "ButtonGreen");
+                    let Some(base) = cap_materials.get(d).ok().filter(|_| is_cap) else {
+                        continue;
+                    };
+                    let mat = assets.get(&base.0).cloned().unwrap_or_default();
+                    let off = mat.emissive;
+                    let handle = assets.add(mat);
+                    commands.entity(d).insert(MeshMaterial3d(handle.clone()));
+                    commands.entity(e).insert(Lamp {
+                        material: handle,
+                        off,
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use RoasterCommand::*;
+
+    fn run(cmds: &[RoasterCommand]) -> RoasterControls {
+        let mut c = RoasterControls::default();
+        for &cmd in cmds {
+            c.apply(cmd);
+        }
+        c
+    }
+
+    #[test]
+    fn startup_state_is_motors_on_gates_closed() {
+        let c = RoasterControls::default();
+        assert!(c.drum_running && c.agitator_running);
+        assert!(!c.hopper_gate_open && !c.discharge_gate_open && !c.trier_out);
+    }
+
+    #[test]
+    fn toggles_flip_only_their_own_field() {
+        let c = run(&[ToggleHopperGate, ToggleTrier]);
+        assert!(c.hopper_gate_open && c.trier_out);
+        assert!(!c.discharge_gate_open && c.drum_running && c.agitator_running);
+        let c = run(&[ToggleDrum, ToggleAgitator, ToggleDischarge]);
+        assert!(!c.drum_running && !c.agitator_running && c.discharge_gate_open);
+        assert_eq!(run(&[ToggleDrum, ToggleDrum]), RoasterControls::default());
+    }
+
+    #[test]
+    fn emergency_stop_stops_motors_and_closes_gates() {
+        let c = run(&[
+            ToggleHopperGate,
+            ToggleDischarge,
+            ToggleTrier,
+            EmergencyStop,
+        ]);
+        assert!(!c.drum_running && !c.agitator_running);
+        assert!(!c.hopper_gate_open && !c.discharge_gate_open);
+        assert!(c.trier_out, "trier is left alone");
+    }
+
+    #[test]
+    fn reset_restores_defaults() {
+        let c = run(&[ToggleHopperGate, ToggleTrier, EmergencyStop, Reset]);
+        assert_eq!(c, RoasterControls::default());
+    }
+
+    #[test]
+    fn smooth_damp_reaches_target_without_overshoot() {
+        for (from, to) in [(0.0, 1.0), (1.0, 0.0)] {
+            let (mut x, mut v) = (from, 0.0);
+            for step in 0..60 {
+                (x, v) = smooth_damp(x, v, to, JOINT_OMEGA, 1.0 / 60.0);
+                assert!(x >= 0.0 && x <= 1.0, "overshoot {x} at step {step}");
+            }
+            assert!((x - to).abs() < 0.01, "x = {x} after 1 s");
+        }
+    }
+
+    #[test]
+    fn smooth_damp_is_gradual() {
+        let (x, _) = smooth_damp(0.0, 0.0, 1.0, JOINT_OMEGA, 1.0 / 60.0);
+        assert!(x > 0.0 && x < 0.1, "first frame moved {x}");
+    }
+
+    #[test]
+    fn closed_pose_is_the_rest_pose() {
+        let rest = Transform::from_xyz(0.1, 0.2, 0.3);
+        for k in [
+            Kind::HopperGate,
+            Kind::DischargeGate,
+            Kind::Trier,
+            Kind::Selector,
+        ] {
+            assert_eq!(k.pose(&rest, 0.0), rest);
+            assert_ne!(k.pose(&rest, 1.0), rest);
+        }
+    }
+}
