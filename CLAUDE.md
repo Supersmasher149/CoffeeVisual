@@ -10,7 +10,7 @@ Scene conventions: units are metres, +Y up, +Z toward the operator, +X to the op
 
 Bevy is held at 0.18.x because the installed Rust toolchain is 1.93.1 and Bevy 0.20 requires Rust 1.97+. Upgrade the toolchain before bumping Bevy. Bevy's API changes between minor versions, so check the docs for the pinned version rather than relying on memory.
 
-The project is MIT licensed (`LICENSE`) and `README.md` is the public GitHub front page (screenshot in `docs/screenshot.png`); keep the README's controls and env tables in step with the code.
+The project is MIT licensed (`LICENSE`) and `README.md` is the public GitHub front page (screenshot in `docs/screenshot.png`); keep the README's controls table and `docs/environment.md` (the env variables) in step with the code.
 
 ## Commands
 
@@ -73,6 +73,8 @@ As the project grows, prefer new `Plugin`s over growing `main`.
 - Roast cycle: `Enter` starts the cycle, skips to the next phase mid-cycle, or resets after Done; `Esc` aborts to Idle with an emergency stop (a no-op while Idle). Start/Next and Abort are greyed out, and Enter/Esc ignored, while beans settle. A full cycle takes about 77 s of real time (924 simulated seconds at 12x).
 
 ## Env switches
+
+The user-facing reference is `docs/environment.md` (keep it in step with this list).
 
 `COFFEEVISUAL_HEADLESS` and `COFFEEVISUAL_SIZE` (see "Headless mode") apply to everything below.
 
