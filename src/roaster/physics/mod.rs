@@ -27,6 +27,7 @@ mod engine;
 
 use super::HopperGate;
 use super::controls::{AgitatorAngle, RoasterCommand};
+use super::cycle::apply_settings;
 use super::cycle::{
     Bean, CycleAction, DOOR_POS, RespawnBeans, RoastCycle, RoastPhase, TIME_SCALE, animate_beans,
     hash01, parse_bean_count,
@@ -155,17 +156,21 @@ impl Plugin for PhysicsPlugin {
                 FixedUpdate,
                 step_custom.run_if(|m: Res<PhysicsMode>| *m == PhysicsMode::Custom),
             )
-            .add_systems(
-                Update,
-                (
-                    watch_resets,
-                    rebuild_custom,
-                    poll_settle,
-                    apply_custom.after(animate_beans),
-                )
-                    .chain(),
-            );
+            .add_systems(Update, custom_systems());
     }
+}
+
+/// The physics chain in `Update`. `rebuild_custom` runs after `apply_settings` (and its
+/// commands are applied first), so the driver is dropped in the same frame the new
+/// batch of beans appears, before `apply_custom` reads any pose.
+fn custom_systems() -> impl IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, ()> {
+    (
+        watch_resets,
+        rebuild_custom.after(apply_settings),
+        poll_settle,
+        apply_custom.after(animate_beans),
+    )
+        .chain()
 }
 
 /// Seconds since the discharge door opened, as the cycle sees it.
@@ -387,6 +392,66 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<BeanSettling>().0);
         assert!(app.world().resource::<CustomPhysics>().driver.is_none());
+    }
+
+    #[test]
+    fn changing_the_bean_count_keeps_driver_and_beans_in_step() {
+        use super::super::cycle::spawn_beans;
+        use super::super::settings::SettingsRequest;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<RoastCycle>()
+            .init_resource::<CustomPhysics>()
+            .init_resource::<BeanSettling>()
+            .init_resource::<AgitatorAngle>()
+            .insert_resource(Settings::new(300, false))
+            .insert_resource(PhysicsMode::Custom)
+            .add_message::<SettingsRequest>()
+            .add_message::<RespawnBeans>()
+            .add_message::<CycleAction>()
+            .add_message::<RoasterCommand>()
+            .add_systems(Startup, spawn_beans)
+            .add_systems(PostStartup, init_custom)
+            .add_systems(
+                Update,
+                (apply_settings, animate_beans.after(apply_settings)),
+            )
+            .add_systems(Update, custom_systems());
+        app.update();
+        let count = |app: &mut App| app.world_mut().query::<&Bean>().iter(app.world()).count();
+        let others = app.world().entities().count_spawned() - 300;
+        assert_eq!(count(&mut app), 300);
+        for n in [1_000, 300, 3_000] {
+            app.world_mut().write_message(SettingsRequest::Beans(n));
+            // The frame that respawns must already have dropped the stale driver.
+            app.update();
+            assert_eq!(count(&mut app), n);
+            let cp = app.world().resource::<CustomPhysics>();
+            assert!(
+                cp.driver.as_ref().is_none_or(|d| d.count() == n),
+                "stale driver after the respawn frame"
+            );
+            assert!(app.world().resource::<BeanSettling>().0);
+            let mut frames = 0;
+            while app.world().resource::<BeanSettling>().0 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.update();
+                frames += 1;
+                assert!(frames < 4_000, "never finished settling");
+            }
+            app.update();
+            let cp = app.world().resource::<CustomPhysics>();
+            assert_eq!(cp.driver.as_ref().map(|d| d.count()), Some(n));
+            assert_eq!(count(&mut app), n);
+            assert_eq!(
+                app.world().entities().count_spawned(),
+                others + n as u32,
+                "no leak"
+            );
+        }
+        assert_eq!(app.world().resource::<RoastCycle>().phase, RoastPhase::Idle);
     }
 
     #[test]

@@ -322,7 +322,8 @@ impl Driver {
     /// Bean `i` drawn `alpha` (0..=1) of the way from the previous tick's
     /// pose to the current one; a teleported bean is not blended.
     pub fn pose_at(&self, i: usize, alpha: f32) -> Option<(Vec3, Quat)> {
-        if !self.visible[i] {
+        // A bean past the arrays (a batch the driver was not built for) stays hidden.
+        if !self.visible.get(i).copied().unwrap_or(false) {
             return None;
         }
         if self.snap[i] {

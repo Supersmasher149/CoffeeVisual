@@ -673,7 +673,7 @@ fn spawn_batch(commands: &mut Commands, assets: &BeanMaterials, count: usize, hi
     }
 }
 
-fn spawn_beans(
+pub(super) fn spawn_beans(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -706,7 +706,7 @@ pub(super) fn apply_settings(
     mut settings: ResMut<Settings>,
     mut mode: ResMut<PhysicsMode>,
     mut cycle: ResMut<RoastCycle>,
-    settling: Res<BeanSettling>,
+    mut settling: ResMut<BeanSettling>,
     old: Query<Entity, With<Bean>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -736,6 +736,8 @@ pub(super) fn apply_settings(
     );
     commands.insert_resource(assets);
     cycle.abort();
+    // The new pile settles from here on; the physics clears this when it is ready.
+    settling.0 = *mode == PhysicsMode::Custom;
     out.write(RespawnBeans {
         count: settings.bean_count,
     });
