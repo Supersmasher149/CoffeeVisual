@@ -320,6 +320,8 @@ fn setup_shots(mut commands: Commands) {
             ("bean_close", 0.3, 0.3, 0.6, Vec3::new(-1.12, 0.1, 1.04)),
             ("bean_zoom", 0.0, 0.35, 0.12, crate::bean::BEAN_POSITION),
             ("front_close", 0.0, 0.15, 2.4, Vec3::new(0.0, 1.2, 0.4)),
+            // The brick wall up close (only the room has one; off, it shows the floor).
+            ("brick_close", 0.35, 0.05, 0.9, Vec3::new(-0.6, 1.3, -2.3)),
         ],
         frame: 0,
     });
@@ -342,7 +344,8 @@ fn run_shots(
     let step = (plan.frame - WARMUP) / PER_VIEW;
     let phase = (plan.frame - WARMUP) % PER_VIEW;
     let Some(&(name, yaw, pitch, radius, focus)) = plan.views.get(step as usize) else {
-        if phase == 0 || plan.frame > WARMUP + plan.views.len() as u32 * PER_VIEW + 30 {
+        // Give the last screenshot's read-back time to finish before exiting.
+        if plan.frame > WARMUP + plan.views.len() as u32 * PER_VIEW + 240 {
             exit.write(AppExit::Success);
         }
         return;

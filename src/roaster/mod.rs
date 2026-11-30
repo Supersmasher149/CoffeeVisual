@@ -20,8 +20,8 @@ pub use settings::{
 pub use shared::{PhysicsMode, RoastPhase};
 mod look;
 mod materials;
-mod mesh;
-mod parts;
+pub(crate) mod mesh;
+pub(crate) mod parts;
 mod physics;
 mod settings;
 mod shared;

@@ -1,6 +1,6 @@
 //! The settings pop-up: a gear "Settings" button in the top-right slot (key `S`) that
-//! opens a compact panel with the bean count, bean physics, demo speed, the FPS counter
-//! and the help hint. `Esc` or a click outside closes it.
+//! opens a compact panel with the bean count, bean physics, demo speed, the roastery
+//! scenery, the FPS counter and the help hint. `Esc` or a click outside closes it.
 //!
 //! The panel holds no rules of its own: bean, physics and speed changes are
 //! [`SettingsRequest`] messages that `roaster::settings` validates (Idle or Done only
@@ -16,6 +16,7 @@ use crate::roaster::{
     BEAN_STEPS, BeanSettling, PhysicsMode, RoastCycle, RoastPhase, SPEED_STEPS, Settings,
     SettingsRequest, Step, can_step, speed_label, step_in, thousands,
 };
+use crate::scenery::{Scenery, SceneryRequest};
 use bevy::asset::RenderAssetUsages;
 use bevy::input::InputSystems;
 use bevy::prelude::*;
@@ -38,6 +39,7 @@ pub enum Control {
     Physics,
     SpeedDown,
     SpeedUp,
+    Scenery,
     Fps,
     HelpHint,
 }
@@ -46,13 +48,15 @@ pub enum Control {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Request(SettingsRequest),
+    /// Show (`true`) or hide the room.
+    Scenery(bool),
     ToggleFps,
     ToggleHelpHint,
 }
 
 impl Control {
     /// The action a click sends, from the current values. Pure.
-    pub fn action(self, settings: &Settings, mode: PhysicsMode) -> Action {
+    pub fn action(self, settings: &Settings, mode: PhysicsMode, scenery: bool) -> Action {
         use SettingsRequest::*;
         match self {
             Self::BeansDown => {
@@ -68,6 +72,7 @@ impl Control {
             Self::SpeedUp => {
                 Action::Request(Speed(step_in(&SPEED_STEPS, settings.speed, Step::Up)))
             }
+            Self::Scenery => Action::Scenery(!scenery),
             Self::Fps => Action::ToggleFps,
             Self::HelpHint => Action::ToggleHelpHint,
         }
@@ -81,6 +86,7 @@ pub struct View {
     pub mode: PhysicsMode,
     pub phase: RoastPhase,
     pub settling: bool,
+    pub scenery: bool,
     pub fps: bool,
     pub hint: bool,
 }
@@ -98,7 +104,7 @@ impl View {
                 s.can_change_speed() && can_step(&SPEED_STEPS, s.speed, Step::Down)
             }
             Control::SpeedUp => s.can_change_speed() && can_step(&SPEED_STEPS, s.speed, Step::Up),
-            Control::Fps | Control::HelpHint => true,
+            Control::Scenery | Control::Fps | Control::HelpHint => true,
         }
     }
 
@@ -106,6 +112,7 @@ impl View {
     pub fn lit(&self, control: Control) -> bool {
         match control {
             Control::Physics => self.mode != PhysicsMode::Off,
+            Control::Scenery => self.scenery,
             Control::Fps => self.fps,
             Control::HelpHint => self.hint,
             _ => false,
@@ -177,6 +184,7 @@ enum Value {
     Beans,
     Speed,
     Physics,
+    Scenery,
     Fps,
     HelpHint,
     Note,
@@ -387,6 +395,8 @@ fn spawn_settings(
         "12x",
     );
     commands.spawn((separator_h(), ChildOf(panel_id)));
+    let r = row(&mut commands, "Scenery", None);
+    toggle(&mut commands, r, Control::Scenery, Value::Scenery, "On");
     let r = row(&mut commands, "FPS counter", Some("F3"));
     toggle(&mut commands, r, Control::Fps, Value::Fps, "On");
     let r = row(&mut commands, "Help hint", Some("H"));
@@ -488,11 +498,14 @@ fn show_hide(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn click_controls(
     buttons: Query<(&Control, &Interaction, &ButtonState), Changed<Interaction>>,
     settings: Res<Settings>,
     mode: Res<PhysicsMode>,
+    scenery: Res<Scenery>,
     mut requests: MessageWriter<SettingsRequest>,
+    mut room: MessageWriter<SceneryRequest>,
     mut fps: ResMut<ShowFps>,
     mut hint: ResMut<ShowHelpHint>,
 ) {
@@ -500,9 +513,12 @@ fn click_controls(
         if *interaction != Interaction::Pressed || !state.enabled {
             continue;
         }
-        match control.action(&settings, *mode) {
+        match control.action(&settings, *mode, scenery.0) {
             Action::Request(r) => {
                 requests.write(r);
+            }
+            Action::Scenery(on) => {
+                room.write(SceneryRequest(on));
             }
             Action::ToggleFps => fps.0 = !fps.0,
             Action::ToggleHelpHint => hint.0 = !hint.0,
@@ -517,6 +533,7 @@ fn refresh(
     mode: Res<PhysicsMode>,
     cycle: Res<RoastCycle>,
     settling: Res<BeanSettling>,
+    scenery: Res<Scenery>,
     fps: Res<ShowFps>,
     hint: Res<ShowHelpHint>,
     mut last: Local<Option<View>>,
@@ -530,6 +547,7 @@ fn refresh(
         mode: *mode,
         phase: cycle.phase,
         settling: settling.0,
+        scenery: scenery.0,
         fps: fps.0,
         hint: hint.0,
     };
@@ -552,6 +570,7 @@ fn refresh(
             Value::Beans => thousands(view.settings.bean_count),
             Value::Speed => speed_label(view.settings.speed),
             Value::Physics => view.physics_text().to_string(),
+            Value::Scenery => on_off(view.scenery).to_string(),
             Value::Fps => on_off(view.fps).to_string(),
             Value::HelpHint => on_off(view.hint).to_string(),
             Value::Note => {
@@ -599,9 +618,25 @@ mod tests {
             mode: PhysicsMode::Custom,
             phase,
             settling: false,
+            scenery: true,
             fps: true,
             hint: true,
         }
+    }
+
+    #[test]
+    fn scenery_button_flips_the_room_any_time() {
+        let s = Settings::new(3_000, true);
+        let m = PhysicsMode::Custom;
+        assert_eq!(Control::Scenery.action(&s, m, true), Action::Scenery(false));
+        assert_eq!(Control::Scenery.action(&s, m, false), Action::Scenery(true));
+        for phase in [RoastPhase::Idle, RoastPhase::Roast] {
+            assert!(view(phase).enabled(Control::Scenery));
+        }
+        let mut v = view(RoastPhase::Idle);
+        v.settings.locked = true;
+        assert!(v.enabled(Control::Scenery), "bench runs still allow it");
+        assert!(v.lit(Control::Scenery));
     }
 
     #[test]
@@ -610,28 +645,34 @@ mod tests {
         let m = PhysicsMode::Custom;
         use SettingsRequest::*;
         assert_eq!(
-            Control::BeansDown.action(&s, m),
+            Control::BeansDown.action(&s, m, true),
             Action::Request(Beans(1_000))
         );
         assert_eq!(
-            Control::BeansUp.action(&s, m),
+            Control::BeansUp.action(&s, m, true),
             Action::Request(Beans(5_000))
         );
         assert_eq!(
-            Control::SpeedDown.action(&s, m),
+            Control::SpeedDown.action(&s, m, true),
             Action::Request(Speed(6.0))
         );
-        assert_eq!(Control::SpeedUp.action(&s, m), Action::Request(Speed(24.0)));
         assert_eq!(
-            Control::Physics.action(&s, m),
+            Control::SpeedUp.action(&s, m, true),
+            Action::Request(Speed(24.0))
+        );
+        assert_eq!(
+            Control::Physics.action(&s, m, true),
             Action::Request(Physics(false))
         );
         assert_eq!(
-            Control::Physics.action(&s, PhysicsMode::Off),
+            Control::Physics.action(&s, PhysicsMode::Off, true),
             Action::Request(Physics(true))
         );
-        assert_eq!(Control::Fps.action(&s, m), Action::ToggleFps);
-        assert_eq!(Control::HelpHint.action(&s, m), Action::ToggleHelpHint);
+        assert_eq!(Control::Fps.action(&s, m, true), Action::ToggleFps);
+        assert_eq!(
+            Control::HelpHint.action(&s, m, true),
+            Action::ToggleHelpHint
+        );
     }
 
     #[test]
@@ -750,6 +791,7 @@ mod tests {
             .init_resource::<BeanSettling>()
             .init_resource::<ShowFps>()
             .init_resource::<ShowHelpHint>()
+            .insert_resource(Scenery(true))
             .add_systems(Update, refresh);
         let spawn = |app: &mut App, v: Value| {
             app.world_mut()

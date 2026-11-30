@@ -8,6 +8,7 @@ CoffeeVisual reads these environment variables at startup. Anything that takes s
 | --- | --- |
 | `COFFEEVISUAL_BEANS=<n>` | Starting number of beans (default 3,000; max 200,000; the pop-up steps 300 to 5,000 live). About 5,000 is the ceiling for a smooth 60 fps. |
 | `COFFEEVISUAL_PHYSICS=custom\|off` | Bean model: `custom` simulated beans (default), `off` scripted beans. |
+| `COFFEEVISUAL_SCENERY=0` | Leave out the roastery room (brick walls, beams, exhaust duct, pendant lamps, window). On by default; the settings pop-up switches it live. |
 | `COFFEEVISUAL_LOOK=old` | Restore the earlier flat look, for comparisons. |
 | `COFFEEVISUAL_AA=smaa\|msaa\|taa\|off` | Anti-aliasing mode (default `smaa`). |
 | `COFFEEVISUAL_BLOOM=0` | Turn bloom off. |
