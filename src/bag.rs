@@ -7,6 +7,7 @@
 //! multiplies into its base colour.
 
 use crate::roaster::textures::kraft_paper;
+use crate::util::smoothstep;
 use bevy::asset::RenderAssetUsages;
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -19,11 +20,6 @@ const HALF_DEPTH: f32 = 0.5; // along Z, at the gusseted bottom
 const SEAL_DEPTH: f32 = 0.025; // half-thickness of the pinched top
 const SQUARENESS: f32 = 3.0; // superellipse exponent: 2 = ellipse, higher = boxier
 const SEAL_START: f32 = 0.9; // fraction of height where the crimp begins
-
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
 
 /// Rounded-rectangle point for angle `theta`, half extents `w`/`d`.
 fn section(theta: f32, w: f32, d: f32) -> (f32, f32) {

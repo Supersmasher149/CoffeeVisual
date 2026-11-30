@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
-/// Palette slots: colour steps x per-bean variants (see `cycle.rs`).
+/// Palette slots: colour steps x per-bean variants (see `cycle/beans.rs`).
 pub const PALETTE_SIZE: usize = 160;
 
 #[derive(Clone, Copy, Debug, ShaderType)]

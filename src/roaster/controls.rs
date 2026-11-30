@@ -5,7 +5,6 @@
 //! The roast-cycle simulation should *send* [`RoasterCommand`]s and *read*
 //! [`RoasterControls`]; it should never move the parts itself.
 
-use super::{Agitator, ConsoleButton, Drum};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::picking::mesh_picking::MeshPickingPlugin;
 use bevy::prelude::*;
@@ -425,12 +424,27 @@ fn hoverable(commands: &mut Commands, e: Entity) {
         );
 }
 
-/// Tags the spawned part tree: rest poses, joints, rotors, lamps and pickers.
+/// Cooling-pan stirrer; spins about Y.
+#[derive(Component)]
+pub struct Agitator;
+/// Roasting drum (hidden inside the hood); spins about its Z axis.
+#[derive(Component)]
+pub struct Drum;
+/// Hopper sliding-gate lever pivot (the physics reads where the gate plate is).
+#[derive(Component)]
+pub struct HopperGate;
+/// Console push button (1..=3) pivot: 1 drum, 2 agitator, 3 discharge.
+#[derive(Component)]
+pub struct ConsoleButton(pub u8);
+
+/// Binds the spawned part tree to behaviour. **This `match` is the one place that
+/// maps a part's node name to what it does** (rest pose, joint, rotor, marker
+/// component, click and hover): to make a part movable, give its spec a named pivot
+/// node in `parts.rs` and add its name here (and a `Kind` if it is a new joint).
 fn setup_controls(
     mut commands: Commands,
     parts: Query<(Entity, &Name, &Transform)>,
     children: Query<&Children>,
-    buttons: Query<&ConsoleButton>,
     cap_materials: Query<&MeshMaterial3d<StandardMaterial>>,
     mut assets: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -447,7 +461,7 @@ fn setup_controls(
             "HopperGate" => {
                 commands
                     .entity(e)
-                    .insert((Rest(*tf), joint(Kind::HopperGate)))
+                    .insert((Rest(*tf), joint(Kind::HopperGate), HopperGate))
                     .observe(on_click(ToggleHopperGate, None));
                 hoverable(&mut commands, e);
             }
@@ -480,27 +494,32 @@ fn setup_controls(
                 }
             }
             "Drum" => {
-                commands.entity(e).insert(Rotor {
-                    speed: DRUM_SPEED,
-                    vel: 0.0,
-                });
+                commands.entity(e).insert((
+                    Drum,
+                    Rotor {
+                        speed: DRUM_SPEED,
+                        vel: 0.0,
+                    },
+                ));
             }
             "Agitator" => {
-                commands.entity(e).insert(Rotor {
-                    speed: AGITATOR_SPEED,
-                    vel: 0.0,
-                });
+                commands.entity(e).insert((
+                    Agitator,
+                    Rotor {
+                        speed: AGITATOR_SPEED,
+                        vel: 0.0,
+                    },
+                ));
             }
-            _ => {
-                let Ok(button) = buttons.get(e) else { continue };
-                let cmd = match button.0 {
-                    1 => ToggleDrum,
-                    2 => ToggleAgitator,
-                    _ => ToggleDischarge,
+            "Button1" | "Button2" | "Button3" => {
+                let (n, cmd) = match name.as_str() {
+                    "Button1" => (1, ToggleDrum),
+                    "Button2" => (2, ToggleAgitator),
+                    _ => (3, ToggleDischarge),
                 };
                 commands
                     .entity(e)
-                    .insert(Rest(*tf))
+                    .insert((Rest(*tf), ConsoleButton(n)))
                     .observe(on_click(cmd, Some(e)));
                 // Give the green cap its own material so it can light up alone.
                 for d in children.iter_descendants(e) {
@@ -520,6 +539,7 @@ fn setup_controls(
                     });
                 }
             }
+            _ => {}
         }
     }
 }

@@ -5,6 +5,7 @@ mod bean;
 mod fps;
 mod roaster;
 mod ui;
+mod util;
 
 fn main() {
     let mut app = App::new();

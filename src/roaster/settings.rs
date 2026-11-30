@@ -1,13 +1,12 @@
 //! Run-time settings behind the settings pop-up: bean count, bean physics and demo
 //! speed. The rules (step lists, clamping, when a change is allowed) are plain
 //! functions with no ECS, so they are unit-tested. Systems that act on a change live in
-//! `cycle.rs` (respawn the beans, change the speed) and `physics/` (rebuild the pile).
+//! `cycle/` (respawn the beans, change the speed) and `physics/` (rebuild the pile).
 //!
 //! The environment variables (`COFFEEVISUAL_BEANS`, `COFFEEVISUAL_PHYSICS`) still give
 //! the starting values; settings are not saved between runs.
 
-use super::cycle::RoastPhase;
-use super::physics::{PHYSICS_MAX_BEANS, PhysicsMode};
+use super::shared::{PHYSICS_MAX_BEANS, PhysicsMode, RoastPhase};
 use bevy::prelude::*;
 
 /// Bean counts the pop-up steps through.
