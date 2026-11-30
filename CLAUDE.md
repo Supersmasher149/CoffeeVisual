@@ -10,6 +10,8 @@ Scene conventions: units are metres, +Y up, +Z toward the operator, +X to the op
 
 Bevy is held at 0.18.x because the installed Rust toolchain is 1.93.1 and Bevy 0.20 requires Rust 1.97+. Upgrade the toolchain before bumping Bevy. Bevy's API changes between minor versions, so check the docs for the pinned version rather than relying on memory.
 
+The project is MIT licensed (`LICENSE`) and `README.md` is the public GitHub front page (screenshot in `docs/screenshot.png`); keep the README's controls and env tables in step with the code.
+
 ## Commands
 
 - Run: `cargo run`

@@ -2,6 +2,10 @@
 name = "coffee_visual"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+description = "A procedural 3D Probat P12-2 coffee roaster with animated roast cycle and bean physics, built with Bevy"
+repository = "https://github.com/Supersmasher149/CoffeeVisual"
+readme = "README.md"
 
 [dependencies]
 bevy = "0.18.1"
