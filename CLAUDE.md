@@ -66,7 +66,7 @@ As the project grows, prefer new `Plugin`s over growing `main`.
 - Parts: click a part or console button, or press `1` hopper gate, `2` discharge gate, `3` trier, `4` drum, `5` agitator. `Space` is an emergency stop (stops drum and agitator, closes both gates, leaves the trier) and `Backspace` resets to startup state (motors on, gates closed, trier in). A press-release with more than a few pixels of mouse travel counts as a drag, not a click.
 - Settings: `S` (or the gear button, top right) opens a compact panel; `Esc` or a click outside closes it. `-`/`+` steps the bean count (300, 1,000, 3,000, 5,000) and the demo speed (6x, 12x, 24x, 48x, live, any time); the physics switch and bean count change only in Idle or Done (greyed out with a hint otherwise) and respawn the beans live with a short "Settling beans…" note (about 1 s at 3,000). It also switches the FPS counter and the help hint. Settings are not saved; `COFFEEVISUAL_BEANS` / `COFFEEVISUAL_PHYSICS` give the starting values, and bench and record runs ignore the pop-up.
 - FPS counter: `F3` toggles the bottom-right FPS and frame-time readout (on by default; green at 60+ fps, yellow 30-59, red below 30).
-- Roast cycle: `Enter` starts the cycle, skips to the next phase mid-cycle, or resets after Done; `Esc` aborts to Idle with an emergency stop. A full cycle takes about 77 s of real time (924 simulated seconds at 12x).
+- Roast cycle: `Enter` starts the cycle, skips to the next phase mid-cycle, or resets after Done; `Esc` aborts to Idle with an emergency stop (a no-op while Idle). Start/Next and Abort are greyed out, and Enter/Esc ignored, while beans settle. A full cycle takes about 77 s of real time (924 simulated seconds at 12x).
 
 ## Env switches
 

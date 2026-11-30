@@ -825,6 +825,15 @@ fn cycle_keys(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<CycleActio
     }
 }
 
+/// Esc while Idle does nothing: there is nothing to abort, and it must not
+/// send an emergency stop to a machine the person set up by hand.
+fn want_action(want: Option<CycleAction>, phase: RoastPhase) -> Option<CycleAction> {
+    match (want, phase) {
+        (Some(CycleAction::Abort), RoastPhase::Idle) => None,
+        _ => want,
+    }
+}
+
 fn drive_cycle(
     time: Res<Time>,
     settings: Res<Settings>,
@@ -846,7 +855,7 @@ fn drive_cycle(
         (Some(CycleAction::Abort), _) => acc,
         _ => Some(*a),
     });
-    match want {
+    match want_action(want, cycle.phase) {
         Some(CycleAction::Abort) => {
             cycle.abort();
             sent.push(RoasterCommand::EmergencyStop);
@@ -1264,6 +1273,16 @@ mod tests {
         let cmds = c.sync(&ctl);
         cmds.iter().for_each(|k| ctl.apply(*k));
         assert!(ctl.agitator_running && !ctl.discharge_gate_open && !ctl.drum_running);
+    }
+
+    #[test]
+    fn abort_in_idle_is_a_no_op() {
+        use CycleAction::*;
+        assert_eq!(want_action(Some(Abort), RoastPhase::Idle), None);
+        assert_eq!(want_action(Some(Next), RoastPhase::Idle), Some(Next));
+        for p in [RoastPhase::Preheat, RoastPhase::Roast, RoastPhase::Done] {
+            assert_eq!(want_action(Some(Abort), p), Some(Abort));
+        }
     }
 
     #[test]

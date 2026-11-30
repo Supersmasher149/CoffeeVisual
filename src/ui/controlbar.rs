@@ -8,7 +8,7 @@
 use super::style::*;
 use super::{UiPointer, UiSlots};
 use crate::roaster::{
-    CameraView, CycleAction, RoastCycle, RoastPhase, RoasterCommand, RoasterControls,
+    BeanSettling, CameraView, CycleAction, RoastCycle, RoastPhase, RoasterCommand, RoasterControls,
 };
 use bevy::prelude::*;
 
@@ -121,7 +121,13 @@ impl BarAction {
     /// there is nothing to abort while idle. The machine toggles stay usable in
     /// every phase because the cycle only touches a part when its wanted state
     /// changes, so a manual toggle is never fought.
-    pub fn enabled(self, phase: RoastPhase) -> bool {
+    ///
+    /// While `settling` (a fresh bean pile is still settling) the cycle ignores
+    /// input, so Start/Next and Abort are greyed out too.
+    pub fn enabled(self, phase: RoastPhase, settling: bool) -> bool {
+        if settling && matches!(self, Self::Next | Self::Abort) {
+            return false;
+        }
         !matches!((self, phase), (Self::Abort, RoastPhase::Idle))
     }
 }
@@ -216,19 +222,20 @@ fn spawn_bar(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
 fn update_states(
     controls: Res<RoasterControls>,
     cycle: Res<RoastCycle>,
+    settling: Res<BeanSettling>,
     mut last_phase: Local<Option<RoastPhase>>,
     mut buttons: Query<(&BarAction, &mut ButtonState, &Children)>,
     mut labels: Query<&mut Text, With<ButtonLabel>>,
 ) {
     let phase_changed = *last_phase != Some(cycle.phase);
-    if !controls.is_changed() && !phase_changed {
+    if !controls.is_changed() && !phase_changed && !settling.is_changed() {
         return;
     }
     *last_phase = Some(cycle.phase);
     for (action, mut state, children) in &mut buttons {
         let want = ButtonState {
             lit: action.lit(&controls),
-            enabled: action.enabled(cycle.phase),
+            enabled: action.enabled(cycle.phase, settling.0),
         };
         if *state != want {
             *state = want;
@@ -325,9 +332,21 @@ mod tests {
                 BarAction::Reset,
                 BarAction::Drum,
             ] {
-                assert!(a.enabled(phase));
+                assert!(a.enabled(phase, false));
             }
-            assert_eq!(BarAction::Abort.enabled(phase), phase != Idle);
+            assert_eq!(BarAction::Abort.enabled(phase, false), phase != Idle);
+        }
+    }
+
+    #[test]
+    fn start_and_abort_are_disabled_while_settling() {
+        use RoastPhase::*;
+        for phase in [Idle, Preheat, Charge, Roast, Drop, Cool, Done] {
+            assert!(!BarAction::Next.enabled(phase, true), "{phase:?}");
+            assert!(!BarAction::Abort.enabled(phase, true), "{phase:?}");
+            for a in [BarAction::EStop, BarAction::Reset, BarAction::Drum] {
+                assert!(a.enabled(phase, true));
+            }
         }
     }
 
