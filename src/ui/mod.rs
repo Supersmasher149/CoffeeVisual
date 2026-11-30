@@ -131,7 +131,15 @@ pub fn spawn_root(mut commands: Commands) {
             ..default()
         }))
         .id();
-    let overlay = commands.spawn(container(Node::default())).id();
+    let overlay = commands
+        .spawn(container(Node {
+            left: Val::Px(0.0),
+            top: Val::Px(0.0),
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        }))
+        .id();
     commands.insert_resource(UiSlots {
         top_left,
         top_centre,

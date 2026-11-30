@@ -93,7 +93,7 @@ fn spawn_help(
                 display: Display::None,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.38)),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
             GlobalZIndex(20),
             ChildOf(overlay.0),
         ))

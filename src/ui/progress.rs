@@ -384,7 +384,11 @@ fn animate_badge(
     }
     *last = Some(q);
     for (mut bg, mut border, children) in &mut badge {
-        bg.0 = ACCENT.with_alpha(0.10 + 0.55 * glow);
+        bg.0 = if crack.lit {
+            ACCENT.with_alpha(0.15 + 0.55 * glow)
+        } else {
+            Color::srgba(1.0, 1.0, 1.0, 0.05)
+        };
         *border = BorderColor::all(if crack.lit {
             ACCENT.with_alpha(0.4 + 0.6 * glow)
         } else {
@@ -395,7 +399,7 @@ fn animate_badge(
                 c.0 = if crack.lit {
                     Color::srgb(1.0, 0.88 + 0.12 * glow, 0.6 + 0.4 * glow)
                 } else {
-                    TEXT_OFF
+                    TEXT_DIM
                 };
             }
         }
