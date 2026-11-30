@@ -151,8 +151,8 @@ pub enum Applied {
 }
 
 /// Applies `req` if it is allowed and changes something. Pure, so the rules are tested
-/// without an app. Beans above [`PHYSICS_MAX_BEANS`] switch the physics off (as the
-/// env var does) and physics cannot be turned on for that many.
+/// without an app. A bean count must be one of [`BEAN_STEPS`] (all within the physics
+/// cap), and physics cannot be turned on for more than [`PHYSICS_MAX_BEANS`] beans.
 pub fn apply(
     s: &mut Settings,
     mode: &mut PhysicsMode,
@@ -169,13 +169,13 @@ pub fn apply(
             Applied::Speed
         }
         SettingsRequest::Beans(n) => {
-            if !s.can_change_beans(phase, *mode, settling) || n == 0 || n == s.bean_count {
+            if !s.can_change_beans(phase, *mode, settling)
+                || !BEAN_STEPS.contains(&n)
+                || n == s.bean_count
+            {
                 return Applied::Ignored;
             }
             s.bean_count = n;
-            if n > PHYSICS_MAX_BEANS && *mode == PhysicsMode::Custom {
-                *mode = PhysicsMode::Off;
-            }
             Applied::Rebuild
         }
         SettingsRequest::Physics(on) => {
@@ -347,15 +347,14 @@ mod tests {
             Applied::Rebuild
         );
         assert_eq!(m, PhysicsMode::Custom);
-        // Going above the cap through the API switches physics off, like the env var.
-        apply(
-            &mut s,
-            &mut m,
-            SettingsRequest::Beans(PHYSICS_MAX_BEANS + 1),
-            Idle,
-            false,
-        );
-        assert_eq!(m, PhysicsMode::Off);
+        // Counts off the step list (and so above the cap) are refused at the point of change.
+        for n in [0, 1_234, PHYSICS_MAX_BEANS + 1] {
+            assert_eq!(
+                apply(&mut s, &mut m, SettingsRequest::Beans(n), Idle, false),
+                Applied::Ignored
+            );
+        }
+        assert_eq!((s.bean_count, m), (5_000, PhysicsMode::Custom));
     }
 
     #[test]
