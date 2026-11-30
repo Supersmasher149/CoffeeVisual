@@ -10,7 +10,6 @@ readme = "README.md"
 
 [dependencies]
 bevy = "0.18.1"
-avian3d = { version = "0.6.1", optional = true, default-features = false, features = ["3d", "f32", "parry-f32", "parallel", "simd"] }
 
 # Faster iteration: optimize dependencies even in dev builds
 [profile.dev]
@@ -23,10 +22,6 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
-
-[features]
-# Optional: avian3d as a second physics backend (COFFEEVISUAL_PHYSICS=engine).
-physics-engine = ["dep:avian3d"]
 
 [dev-dependencies]
 ttf-parser = "0.25"

@@ -43,7 +43,7 @@ All are read at startup. Anything that takes screenshots, recordings or benchmar
 | Variable | What it does |
 | --- | --- |
 | `COFFEEVISUAL_BEANS=<n>` | Starting number of beans (default 3,000; max 200,000; the pop-up steps 300 to 5,000 live). About 5,000 is the ceiling for a smooth 60 fps. |
-| `COFFEEVISUAL_PHYSICS=custom\|off\|engine` | Bean model: `custom` simulated beans (default), `off` scripted beans, `engine` uses avian3d (needs `--features physics-engine`). |
+| `COFFEEVISUAL_PHYSICS=custom\|off` | Bean model: `custom` simulated beans (default), `off` scripted beans. |
 | `COFFEEVISUAL_HEADLESS=1` | Render off-screen with no window (`0` forces a window). Implied by the bench, record and shots variables. |
 | `COFFEEVISUAL_SIZE=WxH` | Off-screen image size when headless (default 1280x720). |
 | `COFFEEVISUAL_SHOTS=<dir>` | Save a screenshot of each standard view into `<dir>`, then exit. |

@@ -508,7 +508,7 @@ Exit status: 1 when --baseline is given and any row's 1%-low fps dropped by more
 than --fail-over percent, 2 when a run was tripped by the watchdog, else 0.""")
     p.add_argument("--beans", default="300,1000,3000", help="bean counts, comma-separated, run in rising order (default 300,1000,3000)")
     p.add_argument("--phases", default="cool,drop,charge", help="bench phases: cool, drop, charge (default all three)")
-    p.add_argument("--physics", default="custom", help="COFFEEVISUAL_PHYSICS values, e.g. custom,off (engine needs --features physics-engine)")
+    p.add_argument("--physics", default="custom", help="COFFEEVISUAL_PHYSICS values, e.g. custom,off")
     p.add_argument("--secs", type=float, default=20, help="seconds measured per run (default 20)")
     p.add_argument("--repeat", type=int, default=1, help="runs per point; the median is reported (default 1)")
     p.add_argument("--windowed", action="store_true", help="force COFFEEVISUAL_HEADLESS=0 (opens a window: only for a deliberate short comparison; default is headless, no window)")
@@ -533,8 +533,8 @@ than --fail-over percent, 2 when a run was tripped by the watchdog, else 0.""")
         if ph not in ("cool", "drop", "charge"):
             p.error(f"unknown phase {ph!r} (cool, drop, charge)")
     for ph in a.physics_list:
-        if ph not in ("custom", "off", "engine"):
-            p.error(f"unknown physics {ph!r} (custom, off, engine)")
+        if ph not in ("custom", "off"):
+            p.error(f"unknown physics {ph!r} (custom, off)")
     if a.secs <= 0 or a.repeat < 1:
         p.error("--secs must be positive and --repeat at least 1")
     try:
