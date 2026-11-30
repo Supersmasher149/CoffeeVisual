@@ -248,7 +248,7 @@ fn spawn_settings(
                 justify_content: JustifyContent::FlexEnd,
                 align_items: AlignItems::FlexStart,
                 padding: UiRect {
-                    top: Val::Px(MARGIN + 38.0),
+                    top: Val::Px(MARGIN + 88.0),
                     right: Val::Px(MARGIN),
                     ..default()
                 },
@@ -525,7 +525,7 @@ fn refresh(
     mut last: Local<Option<View>>,
     mut buttons: Query<(&Control, &mut ButtonState)>,
     mut texts: Query<(&Value, &mut Text, &mut TextColor)>,
-    mut notes: Query<&mut Node, (With<Value>, Without<SettleChip>)>,
+    mut notes: Query<(&Value, &mut Node), Without<SettleChip>>,
     mut chip: Query<&mut Node, (With<SettleChip>, Without<Value>)>,
 ) {
     let view = View {
@@ -570,7 +570,7 @@ fn refresh(
             text.0 = s;
         }
     }
-    for mut n in &mut notes {
+    for (_, mut n) in notes.iter_mut().filter(|(v, _)| **v == Value::Note) {
         let d = if view.note().is_some() {
             Display::Flex
         } else {
@@ -742,5 +742,48 @@ mod tests {
         assert_eq!(alpha(32, 32), 0, "hole in the middle");
         assert_eq!(alpha(0, 0), 0, "transparent corner");
         assert_eq!(alpha(32 + 17, 32), 255, "solid body");
+    }
+
+    #[test]
+    fn refresh_updates_values_and_only_hides_the_note_when_idle() {
+        let mut app = App::new();
+        app.insert_resource(Settings::new(1_000, false))
+            .insert_resource(PhysicsMode::Off)
+            .init_resource::<RoastCycle>()
+            .init_resource::<BeanSettling>()
+            .init_resource::<ShowFps>()
+            .init_resource::<ShowHelpHint>()
+            .add_systems(Update, refresh);
+        let spawn = |app: &mut App, v: Value| {
+            app.world_mut()
+                .spawn((v, Text::new("?"), TextColor(TEXT), Node::default()))
+                .id()
+        };
+        let beans = spawn(&mut app, Value::Beans);
+        let physics = spawn(&mut app, Value::Physics);
+        let note = spawn(&mut app, Value::Note);
+        let button = app
+            .world_mut()
+            .spawn((Control::BeansUp, ButtonState::default()))
+            .id();
+        app.update();
+        let w = app.world();
+        assert_eq!(w.get::<Text>(beans).unwrap().0, "1,000");
+        assert_eq!(w.get::<Text>(physics).unwrap().0, "Off");
+        assert_eq!(
+            w.get::<Node>(beans).unwrap().display,
+            Display::Flex,
+            "values stay visible when idle"
+        );
+        assert_eq!(w.get::<Node>(note).unwrap().display, Display::None);
+        assert!(w.get::<ButtonState>(button).unwrap().enabled);
+        // Mid-roast the bean controls grey out and the note appears.
+        app.world_mut().resource_mut::<RoastCycle>().phase = RoastPhase::Roast;
+        app.update();
+        let w = app.world();
+        assert!(!w.get::<ButtonState>(button).unwrap().enabled);
+        assert_eq!(w.get::<Node>(note).unwrap().display, Display::Flex);
+        assert_eq!(w.get::<Text>(note).unwrap().0, NOTE_BUSY);
+        assert_eq!(w.get::<Node>(beans).unwrap().display, Display::Flex);
     }
 }
