@@ -106,18 +106,15 @@ impl Settings {
     }
 
     /// Whether the beans and the physics may be changed now: only at Idle or Done, never
-    /// while a pile is still settling, never in a locked run or with the physics engine.
-    pub fn can_change_beans(&self, phase: RoastPhase, mode: PhysicsMode, settling: bool) -> bool {
-        matches!(phase, RoastPhase::Idle | RoastPhase::Done)
-            && !settling
-            && !self.locked
-            && mode != PhysicsMode::Engine
+    /// while a pile is still settling, never in a locked run.
+    pub fn can_change_beans(&self, phase: RoastPhase, settling: bool) -> bool {
+        matches!(phase, RoastPhase::Idle | RoastPhase::Done) && !settling && !self.locked
     }
 
     /// Whether the physics switch works now: as [`Self::can_change_beans`], and it cannot
     /// be turned on for more beans than the physics handles.
     pub fn can_toggle_physics(&self, phase: RoastPhase, mode: PhysicsMode, settling: bool) -> bool {
-        self.can_change_beans(phase, mode, settling)
+        self.can_change_beans(phase, settling)
             && (mode == PhysicsMode::Custom || self.bean_count <= PHYSICS_MAX_BEANS)
     }
 
@@ -169,9 +166,7 @@ pub fn apply(
             Applied::Speed
         }
         SettingsRequest::Beans(n) => {
-            if !s.can_change_beans(phase, *mode, settling)
-                || !BEAN_STEPS.contains(&n)
-                || n == s.bean_count
+            if !s.can_change_beans(phase, settling) || !BEAN_STEPS.contains(&n) || n == s.bean_count
             {
                 return Applied::Ignored;
             }
@@ -184,7 +179,7 @@ pub fn apply(
             } else {
                 PhysicsMode::Off
             };
-            if !s.can_change_beans(phase, *mode, settling)
+            if !s.can_change_beans(phase, settling)
                 || *mode == want
                 || (on && s.bean_count > PHYSICS_MAX_BEANS)
             {
@@ -303,12 +298,6 @@ mod tests {
         assert_eq!(
             apply(&mut s, &mut m, SettingsRequest::Speed(24.0), Idle, false),
             Applied::Ignored
-        );
-        let (mut s, mut m) = (Settings::new(3_000, false), PhysicsMode::Engine);
-        assert_eq!(
-            apply(&mut s, &mut m, SettingsRequest::Beans(300), Idle, false),
-            Applied::Ignored,
-            "the engine cannot respawn live"
         );
     }
 

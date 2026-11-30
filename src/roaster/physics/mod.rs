@@ -1,5 +1,5 @@
 //! Real physics for the roast beans, selected by
-//! `COFFEEVISUAL_PHYSICS=off|custom|engine` (default `custom`; `off` keeps the
+//! `COFFEEVISUAL_PHYSICS=off|custom` (default `custom`; `off` keeps the
 //! scripted beans of `cycle.rs`, unchanged).
 //!
 //! With physics on, the beans are simulated everywhere they are visible: the
@@ -12,8 +12,6 @@
 //!   `geometry.rs`, scenes in `pan.rs` and `hopper.rs`, orchestration in
 //!   `driver.rs`), no extra crates, stepped in `FixedUpdate` and drawn
 //!   interpolated between the last two steps.
-//! * `engine`: avian3d, only when built with `--features physics-engine`;
-//!   it simulates the drop and cool phases only.
 
 mod driver;
 mod geometry;
@@ -21,9 +19,6 @@ mod grid;
 mod hopper;
 mod pan;
 mod sim;
-
-#[cfg(feature = "physics-engine")]
-mod engine;
 
 use super::HopperGate;
 use super::controls::{AgitatorAngle, RoasterCommand};
@@ -52,7 +47,6 @@ pub enum PhysicsMode {
     Off,
     #[default]
     Custom,
-    Engine,
 }
 
 impl PhysicsMode {
@@ -61,14 +55,8 @@ impl PhysicsMode {
         match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
             Some("off") => Self::Off,
             Some("engine") => {
-                if cfg!(feature = "physics-engine") {
-                    Self::Engine
-                } else {
-                    eprintln!(
-                        "COFFEEVISUAL_PHYSICS=engine needs `--features physics-engine`; using custom"
-                    );
-                    Self::Custom
-                }
+                eprintln!("COFFEEVISUAL_PHYSICS=engine is no longer supported; using custom");
+                Self::Custom
             }
             Some("custom") | None => Self::Custom,
             Some(other) => {
@@ -87,10 +75,6 @@ impl PhysicsMode {
         match self {
             Self::Off => false,
             Self::Custom => phase != RoastPhase::Roast,
-            Self::Engine => matches!(
-                phase,
-                RoastPhase::Drop | RoastPhase::Cool | RoastPhase::Done
-            ),
         }
     }
 }
@@ -135,14 +119,6 @@ impl Plugin for PhysicsPlugin {
             mode = PhysicsMode::Off;
         }
         app.insert_resource(mode);
-        #[cfg(feature = "physics-engine")]
-        if mode == PhysicsMode::Engine {
-            app.world_mut()
-                .resource_mut::<Time<Virtual>>()
-                .set_max_delta(std::time::Duration::from_millis(100));
-            engine::build(app);
-            return;
-        }
         // If physics ever costs more than a frame, slow the simulation down
         // instead of spiralling into ever more catch-up steps.
         app.world_mut()
@@ -181,11 +157,6 @@ pub(crate) fn pour_clock_at(phase: RoastPhase, elapsed: f32) -> f32 {
         RoastPhase::Cool => (drop + elapsed) / TIME_SCALE,
         _ => f32::MAX,
     }
-}
-
-#[cfg(feature = "physics-engine")]
-pub(crate) fn pour_clock(cycle: &RoastCycle) -> f32 {
-    pour_clock_at(cycle.phase, cycle.elapsed)
 }
 
 /// Beans leave the door at this rate (per second), in this order.
@@ -461,11 +432,9 @@ mod tests {
         assert_eq!(PhysicsMode::parse(Some(" OFF ")), PhysicsMode::Off);
         assert_eq!(PhysicsMode::parse(Some("nonsense")), PhysicsMode::Custom);
         assert_eq!(PhysicsMode::parse(Some(" Custom ")), PhysicsMode::Custom);
-        let engine = PhysicsMode::parse(Some("engine"));
-        assert_eq!(
-            engine == PhysicsMode::Engine,
-            cfg!(feature = "physics-engine")
-        );
+        // The removed `engine` mode warns and falls back to custom.
+        assert_eq!(PhysicsMode::parse(Some("engine")), PhysicsMode::Custom);
+        assert_eq!(PhysicsMode::parse(Some(" Engine ")), PhysicsMode::Custom);
     }
 
     #[test]
@@ -476,8 +445,6 @@ mod tests {
             assert!(!PhysicsMode::Off.governs(p));
         }
         assert!(!PhysicsMode::Custom.governs(Roast));
-        assert!(!PhysicsMode::Engine.governs(Charge));
-        assert!(PhysicsMode::Engine.governs(Cool));
     }
 
     #[test]

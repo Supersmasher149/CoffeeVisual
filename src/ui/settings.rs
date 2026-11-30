@@ -28,7 +28,6 @@ pub struct SettingsOpen(pub bool);
 /// The note under the bean controls while they cannot change.
 pub const NOTE_BUSY: &str = "Finish or abort the roast to change";
 pub const NOTE_SETTLING: &str = "Settling beans…";
-const NOTE_ENGINE: &str = "Not available with the physics engine";
 const NOTE_LOCKED: &str = "Fixed for this run";
 
 /// Every button in the panel.
@@ -90,7 +89,7 @@ impl View {
     /// Whether `control` can be used now (otherwise it is greyed out).
     pub fn enabled(&self, control: Control) -> bool {
         let s = &self.settings;
-        let beans = s.can_change_beans(self.phase, self.mode, self.settling);
+        let beans = s.can_change_beans(self.phase, self.settling);
         match control {
             Control::BeansDown => beans && can_step(&BEAN_STEPS, s.bean_count, Step::Down),
             Control::BeansUp => beans && can_step(&BEAN_STEPS, s.bean_count, Step::Up),
@@ -118,8 +117,6 @@ impl View {
     pub fn note(&self) -> Option<(&'static str, bool)> {
         if self.settling {
             Some((NOTE_SETTLING, true))
-        } else if self.mode == PhysicsMode::Engine {
-            Some((NOTE_ENGINE, false))
         } else if self.settings.locked {
             Some((NOTE_LOCKED, false))
         } else if !matches!(self.phase, RoastPhase::Idle | RoastPhase::Done) {
