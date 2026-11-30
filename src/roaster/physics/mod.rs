@@ -133,13 +133,16 @@ impl Plugin for PhysicsPlugin {
             .set_max_delta(std::time::Duration::from_millis(100));
         // Registered even when the physics starts off, so the settings pop-up can
         // switch it on live; every system does nothing unless the mode is `Custom`.
-        app.init_resource::<CustomPhysics>()
-            .add_systems(PostStartup, init_custom)
-            .add_systems(
-                FixedUpdate,
-                step_custom.run_if(|m: Res<PhysicsMode>| *m == PhysicsMode::Custom),
-            )
-            .add_systems(Update, custom_systems());
+        app.insert_resource(CustomPhysics {
+            bench: std::env::var_os("COFFEEVISUAL_BENCH").is_some(),
+            ..default()
+        })
+        .add_systems(PostStartup, init_custom)
+        .add_systems(
+            FixedUpdate,
+            step_custom.run_if(|m: Res<PhysicsMode>| *m == PhysicsMode::Custom),
+        )
+        .add_systems(Update, custom_systems());
     }
 }
 
@@ -195,6 +198,8 @@ struct CustomPhysics {
     /// Esc (or Reset while idle) was pressed: put every bean back.
     pending_reset: bool,
     last_log: f64,
+    /// `COFFEEVISUAL_BENCH` was set at startup (read once, not per frame).
+    bench: bool,
 }
 
 /// A driver for a batch of `count` beans, with its starting pile settled (about a
@@ -322,12 +327,18 @@ fn apply_custom(
                 if *vis != Visibility::Inherited {
                     *vis = Visibility::Inherited;
                 }
-                t.translation = p;
-                t.rotation = q;
+                // Write only on change: a sleeping bean keeps the same pose, and
+                // an untouched Transform skips propagation and extraction.
+                if t.translation != p {
+                    t.translation = p;
+                }
+                if t.rotation != q {
+                    t.rotation = q;
+                }
             }
         }
     }
-    if std::env::var_os("COFFEEVISUAL_BENCH").is_some() {
+    if cp.bench {
         let now = time.elapsed_secs_f64();
         if now - cp.last_log >= 1.0 {
             cp.last_log = now;
@@ -379,7 +390,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
-            .init_asset::<StandardMaterial>()
+            .init_asset::<crate::roaster::bean_material::BeanMaterial>()
             .init_resource::<RoastCycle>()
             .init_resource::<CustomPhysics>()
             .init_resource::<BeanSettling>()
