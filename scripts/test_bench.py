@@ -2,6 +2,7 @@
 """Unit tests for the pure parts of bench.py: python3 scripts/test_bench.py"""
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -96,6 +97,32 @@ class Comparison(unittest.TestCase):
     def test_markdown_row_count(self):
         rows = [dict(self.row(60), physics="custom", stability={}, tripped="x")]
         self.assertEqual(len(bench.markdown_table(rows).splitlines()), 3)
+
+
+class PeakRss(unittest.TestCase):
+    def test_reap_returns_kernel_peak_of_a_finished_child(self):
+        import subprocess
+        import sys
+        # The child touches ~200 MB and exits; the kernel still reports its peak.
+        code = "b = bytearray(200 * 2**20); b[::4096] = b'x' * len(b[::4096])"
+        p = subprocess.Popen([sys.executable, "-c", code])
+        peak = None
+        for _ in range(200):
+            peak = bench.reap(p)
+            if p.returncode is not None:
+                break
+            time.sleep(0.1)
+        self.assertEqual(p.returncode, 0)
+        self.assertGreater(peak, 150 * 2**20)
+
+    def test_reap_of_a_running_child_is_none_then_blocking_gets_it(self):
+        import subprocess
+        import sys
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.assertIsNone(bench.reap(p))
+        p.kill()
+        self.assertGreater(bench.reap(p, block=True), 0)
+        self.assertIsNotNone(p.returncode)
 
 
 class Watchdog(unittest.TestCase):

@@ -283,6 +283,25 @@ def rss_bytes(pid):
     return int(out) * 1024 if out.isdigit() else None
 
 
+def maxrss_bytes(ru):
+    """Peak resident bytes from a wait4 rusage (macOS reports bytes, Linux KB)."""
+    return ru.ru_maxrss if sys.platform == "darwin" else ru.ru_maxrss * 1024
+
+
+def reap(p, block=False):
+    """wait4 the child so the kernel's own peak-RSS figure comes back with it (the
+    1 s `ps` poll misses short spikes). Returns the peak in bytes, or None while the
+    child still runs (or was already reaped by someone else)."""
+    try:
+        pid, status, ru = os.wait4(p.pid, 0 if block else os.WNOHANG)
+    except ChildProcessError:
+        return None
+    if pid == 0:
+        return None
+    p.returncode = os.waitstatus_to_exitcode(status)
+    return maxrss_bytes(ru)
+
+
 def cpu_seconds(pid):
     try:
         return parse_cputime(sh(["ps", "-o", "time=", "-p", str(pid)]))
@@ -407,8 +426,12 @@ class Runner:
         peak, gpus, trip = 0, [], None
         cpu_first, cpu_last = None, None  # (wall, cpu seconds) once ticking
         limit = a.secs + 30
-        while p.poll() is None and not self.stop:
+        kernel_peak = None
+        while not self.stop:
             time.sleep(1)
+            kernel_peak = reap(p)
+            if p.returncode is not None:
+                break
             now = time.time()
             rss = rss_bytes(p.pid)
             peak = max(peak, rss or 0)
@@ -429,9 +452,12 @@ class Runner:
             if trip:
                 log(f"WATCHDOG: killing app: {trip}")
                 break
-        self.kill_child()
+        if p.returncode is None:
+            p.kill()
+            kernel_peak = reap(p, block=True)
         time.sleep(0.2)  # let the reader drain
         rec["tripped"] = trip
+        peak = max(peak, kernel_peak or 0)
         rec["peak_rss_mb"] = round(peak / 2**20) if peak else None
         if cpu_first and cpu_last and cpu_last[0] > cpu_first[0]:
             rec["cpu_pct"] = round(100 * (cpu_last[1] - cpu_first[1]) / (cpu_last[0] - cpu_first[0]), 1)

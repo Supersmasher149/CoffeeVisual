@@ -23,7 +23,7 @@ mod phase;
 mod respawn;
 mod script;
 
-pub(crate) use beans::{animate_beans, spawn_beans};
+pub(crate) use beans::{BEAN_DEMO_SCALE, animate_beans, spawn_beans};
 #[cfg(test)]
 pub use phase::desired_controls;
 pub use phase::{RoastCycle, bean_swatch, first_crack, format_clock};

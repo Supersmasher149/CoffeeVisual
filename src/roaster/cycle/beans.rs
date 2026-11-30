@@ -14,7 +14,7 @@ use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
 /// Beans are drawn this much bigger than life (11 mm) so they read on screen.
-pub(super) const BEAN_DEMO_SCALE: f32 = 2.5;
+pub(crate) const BEAN_DEMO_SCALE: f32 = 2.5;
 pub(super) const COLOR_STEPS: usize = 40;
 /// Per-bean material variants for each colour step: (brightness factor, roughness offset).
 const BEAN_VARIANTS: usize = 4;
@@ -80,7 +80,7 @@ pub(super) fn spawn_batch(
             MeshTag((i % BEAN_VARIANTS) as u32),
             NotShadowCaster,
             Transform::from_translation(bean.pile)
-                .with_scale(Vec3::splat(crate::BEAN_SCALE * BEAN_DEMO_SCALE)),
+                .with_scale(Vec3::splat(crate::bean::BEAN_SCALE * BEAN_DEMO_SCALE)),
             if hidden {
                 Visibility::Hidden
             } else {

@@ -260,7 +260,7 @@ fn orbit_input(
             match view.yaw() {
                 None => {
                     // Fly in close to the real-size bean.
-                    c.target_focus = crate::BEAN_POSITION;
+                    c.target_focus = crate::bean::BEAN_POSITION;
                     c.target_radius = BEAN_VIEW_RADIUS;
                     c.target_pitch = 0.35;
                 }
@@ -316,7 +316,7 @@ fn setup_shots(mut commands: Commands) {
             ("console", -0.15, 0.35, 1.5, Vec3::new(-0.43, 0.98, 0.5)),
             ("default", 0.55, 0.2, 5.8, f),
             ("bean_close", 0.3, 0.3, 0.6, Vec3::new(-1.12, 0.1, 1.04)),
-            ("bean_zoom", 0.0, 0.35, 0.12, crate::BEAN_POSITION),
+            ("bean_zoom", 0.0, 0.35, 0.12, crate::bean::BEAN_POSITION),
             ("front_close", 0.0, 0.15, 2.4, Vec3::new(0.0, 1.2, 0.4)),
         ],
         frame: 0,
