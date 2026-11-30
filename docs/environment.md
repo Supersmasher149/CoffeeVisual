@@ -1,0 +1,41 @@
+# Environment variables
+
+CoffeeVisual reads these environment variables at startup. Anything that takes screenshots, recordings or benchmarks runs headless (no window).
+
+## Scene
+
+| Variable | What it does |
+| --- | --- |
+| `COFFEEVISUAL_BEANS=<n>` | Starting number of beans (default 3,000; max 200,000; the pop-up steps 300 to 5,000 live). About 5,000 is the ceiling for a smooth 60 fps. |
+| `COFFEEVISUAL_PHYSICS=custom\|off` | Bean model: `custom` simulated beans (default), `off` scripted beans. |
+| `COFFEEVISUAL_LOOK=old` | Restore the earlier flat look, for comparisons. |
+| `COFFEEVISUAL_AA=smaa\|msaa\|taa\|off` | Anti-aliasing mode (default `smaa`). |
+| `COFFEEVISUAL_BLOOM=0` | Turn bloom off. |
+| `COFFEEVISUAL_SSAO=1` | Turn on screen-space ambient occlusion (off by default; costs frame rate). |
+| `COFFEEVISUAL_UI_STATE=idle\|preheat\|charge\|roast\|drop\|cool\|done` | Pin the roast cycle to a phase (handy with `COFFEEVISUAL_SHOTS`). |
+| `COFFEEVISUAL_UI_HELP=1` | Start with the help panel open (for headless UI screenshots). |
+| `COFFEEVISUAL_UI_SETTINGS=1` | Start with the settings pop-up open. |
+| `COFFEEVISUAL_SETTLE_LOG=1` | Debug: print a `SETTLE steps=… awake=…` line when the starting bean pile has settled. |
+
+## Headless and capture
+
+| Variable | What it does |
+| --- | --- |
+| `COFFEEVISUAL_HEADLESS=1` | Render off-screen with no window (`0` forces a window). Implied by the bench, record and shots variables. |
+| `COFFEEVISUAL_SIZE=WxH` | Off-screen image size when headless (default 1280x720). |
+| `COFFEEVISUAL_SHOTS=<dir>` | Save a screenshot of each standard view into `<dir>`, then exit. |
+| `COFFEEVISUAL_RECORD=<dir>` | Record one full cycle as numbered PNG frames into `<dir>`, then exit. |
+| `COFFEEVISUAL_RECORD_PHASE=drop\|cool\|charge` | With `COFFEEVISUAL_RECORD`: record a close-up clip of that phase in a small window (640x360) instead of a full cycle. |
+| `COFFEEVISUAL_RECORD_SECS=<n>` | With `COFFEEVISUAL_RECORD_PHASE`: clip length in seconds (default 15). |
+| `COFFEEVISUAL_RECORD_FPS=<n>` | With `COFFEEVISUAL_RECORD`: frame rate (default 15, also for full-cycle recordings). |
+
+For example, to take a Cool-phase screenshot: `COFFEEVISUAL_UI_STATE=cool COFFEEVISUAL_SHOTS=out cargo run`.
+
+## Benchmarking
+
+| Variable | What it does |
+| --- | --- |
+| `COFFEEVISUAL_BENCH=<seconds>` | Benchmark mode: hold a busy phase, print fps and timings, then exit. |
+| `COFFEEVISUAL_BENCH_PHASE=charge\|drop\|cool` | With `COFFEEVISUAL_BENCH`: the phase to hold (default `cool`). |
+
+For a repeatable ladder across bean counts and phases, use `scripts/bench.py`.
