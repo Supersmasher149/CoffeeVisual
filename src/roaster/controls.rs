@@ -271,10 +271,12 @@ pub(super) fn drive_rotors(
     for (mut r, mut t) in &mut drum {
         let a = step(&mut r, c.drum_running, DRUM_SPEED);
         t.rotate_z(a);
+        t.rotation = t.rotation.normalize();
     }
     for (mut r, mut t) in &mut agitator {
         let a = step(&mut r, c.agitator_running, AGITATOR_SPEED);
         t.rotate_y(a);
+        t.rotation = t.rotation.normalize();
         angle.0 += a;
     }
 }
@@ -533,6 +535,17 @@ mod tests {
             c.apply(cmd);
         }
         c
+    }
+
+    #[test]
+    fn rotor_rotation_stays_unit_length_over_many_steps() {
+        let mut t = Transform::default();
+        for i in 0..200_000 {
+            t.rotate_z(0.0137 + (i % 7) as f32 * 1e-4);
+            t.rotation = t.rotation.normalize();
+        }
+        assert!((t.rotation.length() - 1.0).abs() < 1e-5);
+        assert!(t.rotation.is_normalized());
     }
 
     #[test]
