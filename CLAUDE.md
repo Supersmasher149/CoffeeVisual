@@ -39,6 +39,18 @@ Roaster part sizes are artistic estimates tuned to fit within the seller-reporte
 
 As the project grows, prefer new `Plugin`s over growing `main`.
 
+## Headless mode (use it for every check)
+
+**Agents: run every bench, screenshot and recording headless. Never open the windowed app in the person's session for checks, and never drive it with `herdr-desktop`**: a window jumping to the foreground disturbs them. Headless needs no window and never activates the app.
+
+- On with `COFFEEVISUAL_HEADLESS=1`, and automatically when `COFFEEVISUAL_BENCH`, `COFFEEVISUAL_RECORD` or `COFFEEVISUAL_SHOTS` is set. `COFFEEVISUAL_HEADLESS=0` forces a window (only for a deliberate windowed comparison). Plain `cargo run` is unchanged.
+- `COFFEEVISUAL_SIZE=WxH` sets the off-screen image size (default 1280x720, the default window's logical size; clip recordings default to 640x360). A windowed run on a retina screen is 2x that in pixels, so use `COFFEEVISUAL_SIZE=2560x1440` for pixel-for-pixel comparisons.
+- How it works (`main.rs`, `roaster/demo.rs`): no `primary_window`, `WinitPlugin` disabled (so the app is never a GUI app and cannot take focus), `ScheduleRunnerPlugin` loops with zero wait (no vsync, no idling). The `OrbitCamera` entity is the same one as in windowed mode; only two components are added to it: `RenderTarget::Image(..)` (an `Rgba8UnormSrgb` image with `COPY_SRC`, resource `HeadlessTarget`) and `IsDefaultUiCamera`, so the help text, roast readout and FPS counter render onto that image. Shots and recordings read the image back (`demo::capture`, `Screenshot::image`) with the same file names and formats as before.
+- **For the lighting/materials work:** put every camera setting (`Hdr`, `Tonemapping`, `Bloom`, `Msaa`/AA, SSAO, environment map light...) on the `OrbitCamera` entity in `spawn_stage` as normal; do not make them conditional on windowed mode. They carry over to the image target unchanged. Checked locally (not committed) with `Hdr` + `Tonemapping::TonyMcMapface` + `Bloom::NATURAL` + `Msaa::Sample4`: headless and windowed shots match (RMSE about 1% after scaling to the same size). HDR renders in an `Rgba16Float` intermediate and tonemaps into the 8-bit target, so the target format needs no change. SSAO and the environment map were not tried; if one needs a different target format or `Msaa::Off`, the fix belongs on the camera, not in a headless-only branch.
+- Window-only features are harmless: no mouse or keyboard events arrive, so orbit input and picking never fire.
+- Frame rate is still bound by real GPU work (the render world applies back-pressure even without a swapchain): bench fps at 3,000 beans in Cool falls with image size (640x360: 210, 1280x720: 200, 3840x2160: 142, 7680x4320: 55).
+- Confirming no window appeared: poll `osascript -e 'tell application "System Events" to get name of every application process whose name contains "coffee_visual"'` during a run; it stays empty headless (the process never registers as an app).
+
 ## Running it
 
 - Camera: left-drag orbits, scroll zooms, `F`/`B`/`L`/`R` snap to front/rear/left/right views, `T` is a three-quarter view, `G` flies in to the coffee bean.
@@ -47,6 +59,8 @@ As the project grows, prefer new `Plugin`s over growing `main`.
 - Roast cycle: `Enter` starts the cycle, skips to the next phase mid-cycle, or resets after Done; `Esc` aborts to Idle with an emergency stop. A full cycle takes about 77 s of real time (924 simulated seconds at 12x).
 
 ## Env switches
+
+`COFFEEVISUAL_HEADLESS` and `COFFEEVISUAL_SIZE` (see "Headless mode") apply to everything below.
 
 All are read at startup (`cycle.rs`, except `COFFEEVISUAL_SHOTS` in `demo.rs`).
 
@@ -72,6 +86,8 @@ On by default (`COFFEEVISUAL_PHYSICS=custom`); `off` keeps the scripted beans. `
 - Physics caps `Time<Virtual>` catch-up at 100 ms so a slow simulation slows down instead of spiralling.
 
 ## Performance
+
+**The table below was measured windowed** (vsync off) on an M1 Pro. Headless runs a bit faster: 3,000 beans, Cool, 8 s, same machine, back to back: windowed 174 avg fps / 82 1%-low / 2.5 physics ms; headless 200, 206, 206 avg fps / 86-105 1%-low / 2.0 physics ms. Use headless numbers as the baseline for new benches and do not compare them directly with the windowed table.
 
 M1 Pro, 20 s benches, default physics (`custom`), avg fps / 1%-low fps / physics ms per frame:
 

@@ -9,6 +9,7 @@
 mod controls;
 mod cycle;
 mod demo;
+pub use demo::headless;
 mod materials;
 mod mesh;
 mod parts;

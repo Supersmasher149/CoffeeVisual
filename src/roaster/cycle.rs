@@ -868,8 +868,8 @@ fn record(
     mut cams: Query<&mut super::demo::OrbitCamera>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
+    target: Option<Res<super::demo::HeadlessTarget>>,
 ) {
-    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let Some(mut plan) = plan else { return };
     plan.frame += 1;
     let f = plan.frame;
@@ -902,9 +902,7 @@ fn record(
     }
     if f >= 30 {
         let path = format!("{}/f{:05}.png", plan.dir, f - 30);
-        commands
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path));
+        super::demo::capture(&mut commands, target.as_deref(), path);
     }
     if cycle.phase == RoastPhase::Done && plan.done_at.is_none() {
         plan.done_at = Some(f);

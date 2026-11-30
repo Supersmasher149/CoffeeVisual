@@ -5,11 +5,82 @@
 //! environment variable `COFFEEVISUAL_SHOTS=<dir>` makes the app save a
 //! screenshot of each standard view into `<dir>` and exit.
 
+use bevy::camera::RenderTarget;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::light::{CascadeShadowConfigBuilder, GlobalAmbientLight};
 use bevy::prelude::*;
+use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::ui::IsDefaultUiCamera;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+/// Default window size, also the default off-screen image size.
+const DEFAULT_SIZE: (u32, u32) = (1280, 720);
+/// Off-screen size of clip recordings (`COFFEEVISUAL_RECORD_PHASE`), as before.
+const CLIP_SIZE: (u32, u32) = (640, 360);
+
+/// Parses `WxH` (for example `1920x1080`).
+pub fn parse_size(raw: &str) -> Option<(u32, u32)> {
+    let (w, h) = raw
+        .trim()
+        .to_ascii_lowercase()
+        .split_once('x')
+        .map(|(w, h)| (w.to_owned(), h.to_owned()))?;
+    let (w, h) = (w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?);
+    (w > 0 && h > 0 && w <= 8192 && h <= 8192).then_some((w, h))
+}
+
+fn env_on(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| !v.is_empty())
+}
+
+/// Headless mode: no OS window at all, the main camera renders into an image.
+/// On with `COFFEEVISUAL_HEADLESS=1`, and automatically with `COFFEEVISUAL_BENCH`,
+/// `COFFEEVISUAL_RECORD` or `COFFEEVISUAL_SHOTS`, unless `COFFEEVISUAL_HEADLESS=0`.
+pub fn headless() -> bool {
+    match std::env::var("COFFEEVISUAL_HEADLESS")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
+        Some("0") => false,
+        Some("1") => true,
+        _ => {
+            env_on("COFFEEVISUAL_BENCH")
+                || env_on("COFFEEVISUAL_RECORD")
+                || env_on("COFFEEVISUAL_SHOTS")
+        }
+    }
+}
+
+/// Size in pixels of the off-screen image (`COFFEEVISUAL_SIZE=WxH`).
+fn headless_size() -> UVec2 {
+    let (w, h) = std::env::var("COFFEEVISUAL_SIZE")
+        .ok()
+        .and_then(|v| parse_size(&v))
+        .unwrap_or(
+            if env_on("COFFEEVISUAL_RECORD_PHASE") && env_on("COFFEEVISUAL_RECORD") {
+                CLIP_SIZE
+            } else {
+                DEFAULT_SIZE
+            },
+        );
+    UVec2::new(w, h)
+}
+
+/// The image the main camera renders into in headless mode. Absent in windowed mode.
+#[derive(Resource, Clone)]
+pub struct HeadlessTarget(pub Handle<Image>);
+
+/// Saves what the main camera sees to `path` (PNG): a readback of the off-screen
+/// image in headless mode, of the primary window otherwise.
+pub(super) fn capture(commands: &mut Commands, target: Option<&HeadlessTarget>, path: String) {
+    let shot = match target {
+        Some(t) => Screenshot::image(t.0.clone()),
+        None => Screenshot::primary_window(),
+    };
+    commands.spawn(shot).observe(save_to_disk(path));
+}
 
 pub struct DemoPlugin;
 
@@ -23,6 +94,15 @@ impl Plugin for DemoPlugin {
         .insert_resource(ClearColor(Color::srgb(0.62, 0.68, 0.74)))
         .add_systems(Startup, (spawn_stage, setup_shots))
         .add_systems(Update, (orbit_input, orbit_apply, run_shots).chain());
+        if headless() {
+            // Created here, not in a Startup system, so every system can rely on it.
+            let size = headless_size();
+            let mut image =
+                Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
+            image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+            let handle = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+            app.insert_resource(HeadlessTarget(handle));
+        }
     }
 }
 
@@ -51,6 +131,7 @@ fn spawn_stage(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    target: Option<Res<HeadlessTarget>>,
 ) {
     commands.spawn((
         Name::new("Floor"),
@@ -93,7 +174,7 @@ fn spawn_stage(
         Transform::from_xyz(2.0, 4.0, -6.0).looking_at(FOCUS, Vec3::Y),
     ));
     let (yaw, pitch, radius) = (0.55, 0.2, 5.8);
-    commands.spawn((
+    let mut camera = commands.spawn((
         Name::new("OrbitCamera"),
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
@@ -113,6 +194,12 @@ fn spawn_stage(
             target_focus: FOCUS,
         },
     ));
+    // Headless: the only difference is the render target. Every other camera setting
+    // (HDR, tonemapping, bloom, AA, AO, environment map...) goes on the entity above
+    // and carries over unchanged. The UI renders onto the same camera.
+    if let Some(t) = target {
+        camera.insert((RenderTarget::Image(t.0.clone().into()), IsDefaultUiCamera));
+    }
 }
 
 impl OrbitCamera {
@@ -228,6 +315,7 @@ fn run_shots(
     plan: Option<ResMut<ShotPlan>>,
     mut cams: Query<&mut OrbitCamera>,
     mut exit: MessageWriter<AppExit>,
+    target: Option<Res<HeadlessTarget>>,
 ) {
     let Some(mut plan) = plan else { return };
     const WARMUP: u32 = 120;
@@ -258,8 +346,20 @@ fn run_shots(
     }
     if phase == PER_VIEW - 10 {
         let path = format!("{}/{name}.png", plan.dir);
-        commands
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path));
+        capture(&mut commands, target.as_deref(), path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_parsing() {
+        assert_eq!(parse_size("1920x1080"), Some((1920, 1080)));
+        assert_eq!(parse_size(" 640X360 "), Some((640, 360)));
+        for bad in ["", "1920", "0x10", "10x0", "axb", "99999x10", "10x-3"] {
+            assert_eq!(parse_size(bad), None, "{bad}");
+        }
     }
 }

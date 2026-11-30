@@ -6,15 +6,33 @@ mod fps;
 mod roaster;
 
 fn main() {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+    let mut app = App::new();
+    if roaster::headless() {
+        // No OS window and no winit: nothing can appear or take focus. The app loops
+        // flat out; the camera renders into an image (see `roaster::demo`).
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: bevy::window::ExitCondition::DontExit,
+                    close_when_requested: false,
+                    ..default()
+                })
+                .disable::<bevy::winit::WinitPlugin>(),
+        )
+        .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
+            std::time::Duration::ZERO,
+        ));
+    } else {
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "CoffeeVisual".into(),
                 ..default()
             }),
             ..default()
-        }))
-        .add_plugins(roaster::RoasterPlugin)
+        }));
+    }
+    app.add_plugins(roaster::RoasterPlugin)
         .add_plugins(bag::BagPlugin)
         .add_plugins(fps::FpsPlugin)
         .add_systems(Startup, setup)
