@@ -115,7 +115,23 @@ M1 Pro, 20 s benches, default physics (`custom`), avg fps / 1%-low fps / physics
 | 5,000 | Drop | 204 | 76 | 1.4 |
 | 5,000 | Cool | 108 | 62 | 6.1 |
 
-Scripted (`off`), 3,000 beans, Cool: 194 / 77. Before the speed-up, 5,000 beans in Cool were 15 fps with 63 ms of physics. About 5,000 beans is the ceiling for a smooth 60 fps. Reproduce with `COFFEEVISUAL_BEANS=5000 COFFEEVISUAL_BENCH=20 cargo run` (add `COFFEEVISUAL_BENCH_PHASE=charge|drop`). Peak memory stays under 800 MB. The 5,000-bean Charge 1%-low is dominated by the bench's own 6 s restart of the phase (the pile is refilled), not by a real cycle.
+Scripted (`off`), 3,000 beans, Cool: 194 / 77. Before the speed-up, 5,000 beans in Cool were 15 fps with 63 ms of physics. About 5,000 beans is the ceiling for a smooth 60 fps. Reproduce with `scripts/bench.py` (see Performance testing). Peak memory stays under 800 MB. The 5,000-bean Charge 1%-low is dominated by the bench's own 6 s restart of the phase (the pile is refilled), not by a real cycle.
+
+### Performance testing
+
+`scripts/bench.py` (Python 3 standard library only, `--help` explains everything) builds once, then runs the binary in bench mode one point at a time with a watchdog that kills the app on high memory (`--max-rss`, default 3G), macOS memory pressure, a stalled or 2 s+ frame, or a run past secs + 30 s. Runs are headless (`COFFEEVISUAL_HEADLESS=1`, no window; `--windowed` forces a window for one deliberate comparison) and each row records its mode. It waits while any other `coffee_visual` is running (another agent's bench), so runs do not skew each other, and stops climbing the bean ladder under `--min-fps` 10 1%-low fps. Each row records avg and 1%-low fps, frame ms, physics ms, peak RSS, CPU and GPU %, stability counts, and is marked noisy when the load average was over the core count (`--wait-quiet` waits for it to drop). Results go to `bench-results/<timestamp>.json` (git-ignored) plus a Markdown table on stdout. The binary is copied before running, so another build into a shared `CARGO_TARGET_DIR` cannot swap it mid-run.
+
+```
+export CARGO_TARGET_DIR=/Users/waltergibbons/CoffeeVisual/target     # optional
+scripts/bench.py --beans 300,3000 --phases cool --secs 8              # quick check
+scripts/bench.py --beans 300,1000,3000,5000 --repeat 3 --wait-quiet   # full ladder, median of 3
+scripts/bench.py --baseline bench-results/baseline.json --fail-over 10  # compare: exit 1 if 1%-low fps drops >10%
+scripts/bench.py --physics custom,off --release                        # compare physics modes, release build
+scripts/bench.py --save-baseline bench-results/baseline.json           # record a new baseline (commit it)
+python3 scripts/test_bench.py                                          # unit tests of the script's pure parts
+```
+
+`bench-results/baseline.json` is committed (headless, dev profile, physics `custom`, 300/3,000/5,000 beans, cool and drop, 20 s, median of 3). Compare like with like: same profile, same `--secs`, and a quiet machine. Other tasks benchmarking on the same GPU skew results.
 
 ## Testing
 
