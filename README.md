@@ -15,6 +15,10 @@ cargo run
 
 The first build compiles all of Bevy and takes several minutes; later builds are fast. Release mode is not needed.
 
+### Native macOS app
+
+To build a double-clickable app, run `scripts/package-macos.sh` (or double-click `scripts/package-macos.command` in Finder). It produces `dist/CoffeeVisual.app`, which runs without a terminal; open it from Finder or with `open dist/CoffeeVisual.app`. The script builds in release mode, so the first run takes a while; pass `--debug` for a quicker dev-profile build. The app is ad-hoc signed for local use and is not notarized.
+
 ## Controls
 
 The control bar along the bottom has a button for every key below, and the strip along the top shows the roast phase, timer and bean temperature. Press `H` (or click the Help hint) to see every key in the app.

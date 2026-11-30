@@ -1,5 +1,8 @@
 /target
 
+# Packaged macOS app (scripts/package-macos.sh)
+/dist
+
 # macOS Finder metadata
 .DS_Store
 
