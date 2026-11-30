@@ -50,6 +50,12 @@ All are read at startup. Anything that takes screenshots, recordings or benchmar
 | `COFFEEVISUAL_RECORD=<dir>` | Record one full cycle as numbered PNG frames into `<dir>`, then exit. |
 | `COFFEEVISUAL_BENCH=<seconds>` | Benchmark mode: hold a busy phase, print fps and timings, then exit. |
 | `COFFEEVISUAL_UI_STATE=idle\|preheat\|charge\|roast\|drop\|cool\|done` | Pin the roast cycle to a phase (handy with `COFFEEVISUAL_SHOTS`). |
+| `COFFEEVISUAL_UI_HELP=1` | Start with the help panel open (for headless UI screenshots). |
+| `COFFEEVISUAL_UI_SETTINGS=1` | Start with the settings pop-up open. |
+| `COFFEEVISUAL_RECORD_PHASE=drop\|cool\|charge` | With `COFFEEVISUAL_RECORD`: record a close-up clip of that phase in a small window (640x360) instead of a full cycle. |
+| `COFFEEVISUAL_RECORD_SECS=<n>`, `COFFEEVISUAL_RECORD_FPS=<n>` | Clip length (default 15 s) and frame rate (default 15, also for full-cycle recordings). |
+| `COFFEEVISUAL_BENCH_PHASE=charge\|drop\|cool` | With `COFFEEVISUAL_BENCH`: the phase to hold (default `cool`). |
+| `COFFEEVISUAL_SETTLE_LOG=1` | Debug: print a `SETTLE steps=… awake=…` line when the starting bean pile has settled. |
 | `COFFEEVISUAL_SSAO=1` | Turn on screen-space ambient occlusion (off by default; costs frame rate). |
 | `COFFEEVISUAL_LOOK=old` | Restore the earlier flat look, for comparisons. |
 | `COFFEEVISUAL_AA=smaa\|msaa\|taa\|off`, `COFFEEVISUAL_BLOOM=0` | Choose the anti-aliasing mode (default `smaa`), turn bloom off. |
@@ -58,7 +64,7 @@ For example, to take a Cool-phase screenshot: `COFFEEVISUAL_UI_STATE=cool COFFEE
 
 ## Performance
 
-Run `COFFEEVISUAL_BENCH=20 cargo run` for a 20 second benchmark that prints average and 1%-low fps (add `COFFEEVISUAL_BENCH_PHASE=charge|drop|cool` to pick the phase).
+Run `COFFEEVISUAL_BENCH=20 cargo run` for a 20 second benchmark that prints average and 1%-low fps. For a repeatable ladder across bean counts and phases use `scripts/bench.py` (headless; `--help` explains it); the committed reference results are in `bench-results/baseline.json`.
 
 ## Licence
 
