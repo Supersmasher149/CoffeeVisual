@@ -9,10 +9,13 @@
 //! `Enter` starts the cycle, skips to the next phase, or resets after `Done`;
 //! `Esc` aborts with an emergency stop. Both are [`CycleAction`] messages.
 
+use super::bean_material::{BeanExt, BeanMaterial, BeanPalette};
 use super::controls::{AgitatorAngle, RoasterCommand, RoasterControls, drive_rotors};
 use super::parts::AGITATOR_ARM_YAW;
 use super::physics::PhysicsMode;
 use super::settings::{Applied, BeanSettling, Settings, SettingsRequest, apply, sim_dt};
+use bevy::light::NotShadowCaster;
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -603,7 +606,7 @@ pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean, phi: f32) -> Option<
 /// respawned, so the old assets are freed with the old beans.
 #[derive(Resource)]
 pub(super) struct BeanMaterials {
-    pool: Vec<Handle<StandardMaterial>>,
+    material: Handle<BeanMaterial>,
     mesh: Handle<Mesh>,
 }
 
@@ -620,34 +623,35 @@ fn bean_count() -> usize {
     parse_bean_count(std::env::var("COFFEEVISUAL_BEANS").ok().as_deref())
 }
 
-/// Builds the mesh and material pool. Pool index = colour step * BEAN_VARIANTS +
-/// variant. A variant nudges brightness and roughness, so a batch is not uniform
-/// without one material per bean. Green beans are matte; roasting adds a sheen.
+/// Builds the mesh and the one shared bean material. A bean's palette index (its
+/// `MeshTag`) = colour step * BEAN_VARIANTS + variant. A variant nudges brightness
+/// and roughness, so a batch is not uniform without one material per bean. Green
+/// beans are matte; roasting adds a sheen.
 fn build_bean_assets(
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    materials: &mut Assets<BeanMaterial>,
 ) -> BeanMaterials {
-    let pool: Vec<Handle<StandardMaterial>> = (0..COLOR_STEPS * BEAN_VARIANTS)
-        .map(|k| {
-            let (step, variant) = (k / BEAN_VARIANTS, k % BEAN_VARIANTS);
-            let s = step as f32 / (COLOR_STEPS - 1) as f32;
-            let [r, g, b] = roast_color(s);
-            let (bright, rough) = BEAN_VARIANT_TWEAKS[variant];
-            let sheen = smoothstep(0.35, 0.8, s);
-            materials.add(StandardMaterial {
-                base_color: Color::srgb(
-                    (r * bright).min(1.0),
-                    (g * bright).min(1.0),
-                    (b * bright).min(1.0),
-                ),
-                perceptual_roughness: (0.66 - 0.3 * sheen + rough).clamp(0.2, 0.9),
-                reflectance: 0.3 + 0.1 * sheen,
-                ..default()
-            })
-        })
-        .collect();
+    let palette = BeanPalette::from_entries((0..COLOR_STEPS * BEAN_VARIANTS).map(|k| {
+        let (step, variant) = (k / BEAN_VARIANTS, k % BEAN_VARIANTS);
+        let s = step as f32 / (COLOR_STEPS - 1) as f32;
+        let [r, g, b] = roast_color(s);
+        let (bright, rough) = BEAN_VARIANT_TWEAKS[variant];
+        let sheen = smoothstep(0.35, 0.8, s);
+        (
+            Color::srgb(
+                (r * bright).min(1.0),
+                (g * bright).min(1.0),
+                (b * bright).min(1.0),
+            ),
+            (0.66 - 0.3 * sheen + rough).clamp(0.2, 0.9),
+            0.3 + 0.1 * sheen,
+        )
+    }));
     BeanMaterials {
-        pool,
+        material: materials.add(BeanMaterial {
+            base: StandardMaterial::default(),
+            extension: BeanExt { palette },
+        }),
         mesh: meshes.add(crate::bean::coffee_bean_mesh(20, 14)),
     }
 }
@@ -661,7 +665,9 @@ fn spawn_batch(commands: &mut Commands, assets: &BeanMaterials, count: usize, hi
             Name::new("RoastBean"),
             bean,
             Mesh3d(assets.mesh.clone()),
-            MeshMaterial3d(assets.pool[i % BEAN_VARIANTS].clone()),
+            MeshMaterial3d(assets.material.clone()),
+            MeshTag((i % BEAN_VARIANTS) as u32),
+            NotShadowCaster,
             Transform::from_translation(bean.pile)
                 .with_scale(Vec3::splat(crate::BEAN_SCALE * BEAN_DEMO_SCALE)),
             if hidden {
@@ -676,7 +682,7 @@ fn spawn_batch(commands: &mut Commands, assets: &BeanMaterials, count: usize, hi
 pub(super) fn spawn_beans(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<BeanMaterial>>,
     settings: Res<Settings>,
     mode: Res<PhysicsMode>,
 ) {
@@ -710,7 +716,7 @@ pub(super) fn apply_settings(
     old: Query<Entity, With<Bean>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<BeanMaterial>>,
     mut out: MessageWriter<RespawnBeans>,
 ) {
     let mut rebuild = false;
@@ -752,27 +758,21 @@ fn pool_index(bean: &Bean, s: f32) -> usize {
 pub(super) fn animate_beans(
     cycle: Res<RoastCycle>,
     agitator: Res<AgitatorAngle>,
-    pool: Res<BeanMaterials>,
     physics: Res<super::physics::PhysicsMode>,
-    mut q: Query<(
-        &mut Bean,
-        &mut Transform,
-        &mut Visibility,
-        &mut MeshMaterial3d<StandardMaterial>,
-    )>,
+    mut q: Query<(&mut Bean, &mut Transform, &mut Visibility, &mut MeshTag)>,
     bench: Option<ResMut<BenchPlan>>,
 ) {
     let started = bench.as_ref().map(|_| std::time::Instant::now());
     // With physics on, the simulation poses (and shows) the beans in the pan;
     // only their colour is still ours.
     let simulated = physics.governs(cycle.phase);
-    for (mut bean, mut t, mut vis, mut mat) in &mut q {
+    for (mut bean, mut t, mut vis, mut tag) in &mut q {
         let phi = agitator.0;
         if simulated {
             let idx = pool_index(&bean, bean.color_s(cycle.phase, cycle.elapsed));
             if idx != bean.mat {
                 bean.mat = idx;
-                mat.0 = pool.pool[idx].clone();
+                tag.0 = idx as u32;
             }
             bean.phi_land = f32::NAN;
             continue;
@@ -793,13 +793,18 @@ pub(super) fn animate_beans(
         if *vis != Visibility::Inherited {
             *vis = Visibility::Inherited;
         }
-        t.translation = p.pos;
-        t.rotation = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_z(p.tumble);
+        let rot = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_z(p.tumble);
+        if t.translation != p.pos {
+            t.translation = p.pos;
+        }
+        if t.rotation != rot {
+            t.rotation = rot;
+        }
         let s = bean.color_s(cycle.phase, cycle.elapsed);
         let idx = pool_index(&bean, s);
         if idx != bean.mat {
             bean.mat = idx;
-            mat.0 = pool.pool[idx].clone();
+            tag.0 = idx as u32;
         }
     }
     if let (Some(mut b), Some(t0)) = (bench, started) {
@@ -1581,7 +1586,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
-            .init_asset::<StandardMaterial>()
+            .init_asset::<BeanMaterial>()
             .init_resource::<RoastCycle>()
             .init_resource::<BeanSettling>()
             .insert_resource(Settings::new(count, false))
@@ -1606,7 +1611,7 @@ mod tests {
     fn live_assets(app: &App) -> (usize, usize) {
         (
             app.world().resource::<Assets<Mesh>>().len(),
-            app.world().resource::<Assets<StandardMaterial>>().len(),
+            app.world().resource::<Assets<BeanMaterial>>().len(),
         )
     }
 

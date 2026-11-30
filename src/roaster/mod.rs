@@ -6,6 +6,7 @@
 //! animates the moving parts. Sizes are artistic estimates tuned to the seller
 //! envelope (X 1.0668, Y 1.9558, Z 1.9304 m, cyclone excluded).
 
+mod bean_material;
 mod controls;
 mod cycle;
 mod demo;
@@ -35,6 +36,7 @@ pub struct RoasterPlugin;
 impl Plugin for RoasterPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
+            bean_material::BeanMaterialPlugin,
             demo::DemoPlugin,
             controls::ControlsPlugin,
             physics::PhysicsPlugin,
