@@ -22,6 +22,10 @@ The project is MIT licensed (`LICENSE`) and `README.md` is the public GitHub fro
 
 The first build compiles all of Bevy and takes several minutes. `Cargo.toml` sets `opt-level = 3` for dependencies and `opt-level = 1` for this crate in the dev profile, so later rebuilds stay fast and the app runs at a usable frame rate without `--release`.
 
+## CI
+
+`.github/workflows/ci.yml` runs on pushes to main and on pull requests (Ubuntu, Rust 1.93.1 as in `rust-version`, Bevy's Linux build dependencies, `Swatinem/rust-cache`): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` and `python3 scripts/test_bench.py`. No test needs a GPU or display. The `physics-engine` feature is not built in CI. Keep clippy warning-free: CI fails on any warning. When the toolchain pin changes, update `ci.yml`, `rust-version` and this file together.
+
 ## Architecture
 
 The app follows Bevy's ECS pattern. `src/main.rs` builds the `App` with `DefaultPlugins`, adds `RoasterPlugin`, `BagPlugin` and `UiPlugin`, and itself spawns the coffee bean (a slowly spinning `Spin` entity, scaled to a real ~11 mm bean and resting on the floor beside the bag).

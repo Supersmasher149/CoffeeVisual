@@ -590,7 +590,7 @@ mod tests {
             let (mut x, mut v) = (from, 0.0);
             for step in 0..60 {
                 (x, v) = smooth_damp(x, v, to, JOINT_OMEGA, 1.0 / 60.0);
-                assert!(x >= 0.0 && x <= 1.0, "overshoot {x} at step {step}");
+                assert!((0.0..=1.0).contains(&x), "overshoot {x} at step {step}");
             }
             assert!((x - to).abs() < 0.01, "x = {x} after 1 s");
         }
