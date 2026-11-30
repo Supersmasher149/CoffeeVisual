@@ -115,8 +115,15 @@ pub fn reset_physics_stats() {
 /// One `PHYS_TICK` line (printed once a second in bench mode).
 pub(crate) fn format_report(t: f64, r: &Report) -> String {
     format!(
-        "PHYS_TICK t={t:.0} active={} asleep={} below_floor={} outside_wall={} in_arm={} max_speed={:.2} ke={:.4}",
-        r.active, r.asleep, r.below_floor, r.outside_wall, r.in_box, r.max_speed, r.kinetic
+        "PHYS_TICK t={t:.0} active={} asleep={} below_floor={} outside_wall={} in_arm={} nonfinite={} max_speed={:.2} ke={:.4}",
+        r.active,
+        r.asleep,
+        r.below_floor,
+        r.outside_wall,
+        r.in_box,
+        r.nonfinite,
+        r.max_speed,
+        r.kinetic
     )
 }
 

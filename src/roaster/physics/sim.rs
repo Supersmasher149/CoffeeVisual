@@ -104,6 +104,9 @@ const MAX_PUSH: f32 = 0.0025;
 /// Pairs this close (beyond touching) are kept in the contact list.
 const PAIR_MARGIN: f32 = 0.003;
 const MAX_SPEED: f32 = 6.0;
+/// A bean may move at most this many radii in one sub-step before its path is
+/// swept for contacts (it would otherwise skip a bar or the gate plate).
+const SWEEP_RADII: f32 = 0.6;
 /// How far from a moving part a sleeper is still woken by it.
 const WAKE_MARGIN: f32 = 0.002;
 const SLEEP_SPEED: f32 = 0.03;
@@ -135,6 +138,10 @@ pub struct Sim<S: Scene> {
     pub time: f32,
     /// Beans that left through the scene's exit since the last reset.
     pub exited: usize,
+    /// Last position each bean was known to be finite and sane at.
+    safe: Vec<Vec3>,
+    /// Beans reset because their position or velocity went NaN or infinite.
+    pub nonfinite: usize,
 }
 
 /// Health numbers for the stability checks.
@@ -148,6 +155,8 @@ pub struct Report {
     pub outside_wall: usize,
     /// Centre inside an agitator bar or blade.
     pub in_box: usize,
+    /// Beans reset so far because of a NaN or infinite position or velocity.
+    pub nonfinite: usize,
     pub max_speed: f32,
     /// Kinetic energy per unit mass, summed.
     pub kinetic: f32,
@@ -177,6 +186,8 @@ impl<S: Scene> Sim<S> {
             pairs: Vec::new(),
             time: 0.0,
             exited: 0,
+            safe: vec![Vec3::ZERO; n],
+            nonfinite: 0,
         }
     }
 
@@ -191,6 +202,7 @@ impl<S: Scene> Sim<S> {
     pub fn activate(&mut self, i: usize, pos: Vec3, vel: Vec3, spin: Vec3, rot: Quat) {
         self.pos[i] = pos;
         self.prev[i] = pos;
+        self.safe[i] = pos;
         self.vel[i] = vel;
         self.spin[i] = spin;
         self.rot[i] = rot;
@@ -237,6 +249,13 @@ impl<S: Scene> Sim<S> {
                     *v *= 1.0 - DAMPING * dt;
                     self.prev[i] = self.pos[i];
                     self.pos[i] += *v * dt;
+                    if !self.pos[i].is_finite() || !self.vel[i].is_finite() {
+                        self.recover(i);
+                    } else if self.pos[i].distance_squared(self.prev[i])
+                        > (SWEEP_RADII * self.radius[i]).powi(2)
+                    {
+                        self.sweep(i);
+                    }
                 }
                 ASLEEP => self.prev[i] = self.pos[i],
                 _ => continue,
@@ -256,6 +275,49 @@ impl<S: Scene> Sim<S> {
             self.solve_colliders(it == 0, dt, false);
         }
         self.finish_velocities(dt);
+    }
+
+    /// Puts a bean whose state went NaN or infinite back where it was last
+    /// sane, at rest, and counts it (the first one is logged).
+    fn recover(&mut self, i: usize) {
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("physics: bean {i} went NaN or infinite; reset to its last good position");
+        }
+        self.nonfinite += 1;
+        let p = if self.safe[i].is_finite() {
+            self.safe[i]
+        } else {
+            Vec3::ZERO
+        };
+        self.pos[i] = p;
+        self.prev[i] = p;
+        self.vel[i] = Vec3::ZERO;
+        self.spin[i] = Vec3::ZERO;
+        self.contact[i] = Vec3::ZERO;
+        self.still[i] = 0;
+    }
+
+    /// Swept collision for a fast bean: walks the path of this sub-step in
+    /// steps of half a radius and stops at the first point that touches a
+    /// collider, so the push-out acts there instead of on the far side.
+    fn sweep(&mut self, i: usize) {
+        let (from, to, r) = (self.prev[i], self.pos[i], self.radius[i]);
+        let steps = ((to - from).length() / (0.5 * r)).ceil().max(2.0) as usize;
+        let top = self.scene.moving_top();
+        let mut hits = Hits::new();
+        for k in 1..steps {
+            let p = from.lerp(to, k as f32 / steps as f32);
+            hits.n = 0;
+            self.scene.static_contacts(p, r, &mut hits);
+            if p.y <= top {
+                self.scene.moving_contacts(p, r, &mut hits);
+            }
+            if hits.n > 0 {
+                self.pos[i] = p;
+                return;
+            }
+        }
     }
 
     fn wake(&mut self, i: usize) {
@@ -313,7 +375,8 @@ impl<S: Scene> Sim<S> {
         let d = self.pos[i] - self.pos[j];
         let min = self.radius[i] + self.radius[j];
         let d2 = d.length_squared();
-        if d2 >= min * min {
+        // Written so that a NaN distance also skips the pair.
+        if d2 >= min * min || d2.is_nan() {
             return;
         }
         let (wi, wj) = (
@@ -416,9 +479,10 @@ impl<S: Scene> Sim<S> {
             }
             let mut v = (self.pos[i] - self.prev[i]) / dt;
             if !v.is_finite() || !self.pos[i].is_finite() {
-                self.state[i] = INACTIVE;
+                self.recover(i);
                 continue;
             }
+            self.safe[i] = self.pos[i];
             let vn_pre = self.imp_vn[i];
             if vn_pre < -REST_THRESHOLD {
                 let n = self.imp_n[i];
@@ -502,7 +566,10 @@ impl<S: Scene> Sim<S> {
     }
 
     pub fn report(&self) -> Report {
-        let mut r = Report::default();
+        let mut r = Report {
+            nonfinite: self.nonfinite,
+            ..Report::default()
+        };
         for i in 0..self.count() {
             if self.state[i] == INACTIVE {
                 continue;
@@ -654,6 +721,22 @@ mod tests {
             "stacked {:?}",
             s.pos
         );
+    }
+
+    #[test]
+    fn a_nan_bean_is_reset_counted_and_leaves_its_neighbours_alone() {
+        let mut s = sim_with(&[
+            Vec3::new(0.2, FLOOR_Y + 0.1, 0.0),
+            Vec3::new(0.2, FLOOR_Y + 0.1, 0.012),
+        ]);
+        run(&mut s, 0.1, 0.0);
+        s.vel[0] = Vec3::new(f32::NAN, 0.0, 0.0);
+        s.pos[1].x = f32::INFINITY;
+        run(&mut s, 1.0, 0.0);
+        assert!(s.pos.iter().all(|p| p.is_finite()));
+        assert!(s.vel.iter().all(|v| v.is_finite()));
+        assert_eq!(s.report().nonfinite, 2);
+        assert!(s.state.iter().all(|&st| st != INACTIVE));
     }
 
     #[test]

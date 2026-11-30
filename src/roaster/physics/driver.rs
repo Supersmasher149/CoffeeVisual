@@ -6,7 +6,7 @@
 //! Being plain data it can be driven headless by the tests.
 
 use super::geometry::{BEAN_R, PAN_CENTRE_Z};
-use super::hopper::{AXIS_Z, HopperScene, HopperSim, pile_radius, pile_slots};
+use super::hopper::{AXIS_Z, HopperScene, HopperSim, pile_layout};
 use super::pan::{PanScene, PanSim};
 use super::sim::{INACTIVE, Report, Scene, pan_lattice};
 use super::{POUR_RATE, POUR_START, door_state, pour_clock_at};
@@ -83,14 +83,21 @@ impl Driver {
     /// starting pile is settled here, so call it at startup.
     pub fn new(yaw: Vec<f32>, drop_rank: Vec<f32>) -> Self {
         let n = yaw.len();
-        let r = pile_radius(n);
         let scene = HopperScene::new(HOPPER_GRAVITY);
-        let slots = pile_slots(&scene, n, r).unwrap_or_default();
+        let (r, slots) = pile_layout(&scene, n);
+        if slots.len() < n {
+            eprintln!(
+                "physics: only {} of {n} beans fit the hopper; the rest stay out of the starting pile",
+                slots.len()
+            );
+        }
         let radius = move |i: usize| r * (0.92 + 0.16 * hash01(i as u32, 30));
         let mut hopper = HopperSim::new(scene, n, radius);
         for (i, &y) in yaw.iter().enumerate() {
-            let p = slots.get(i).copied().unwrap_or(Vec3::new(0.0, 1.8, 0.0));
-            hopper.activate(i, p, Vec3::ZERO, Vec3::ZERO, Quat::from_rotation_y(y));
+            // A bean with no slot stays inactive (never drawn in the hopper).
+            if let Some(&p) = slots.get(i) {
+                hopper.activate(i, p, Vec3::ZERO, Vec3::ZERO, Quat::from_rotation_y(y));
+            }
         }
         hopper.step(SETTLE_DT, 0.0);
         let mut used = 1;
@@ -104,7 +111,10 @@ impl Driver {
         if std::env::var_os("COFFEEVISUAL_SETTLE_LOG").is_some() {
             println!("SETTLE steps={used} awake={}", hopper.awake());
         }
-        let rest: Vec<(Vec3, Quat)> = (0..n).map(|i| (hopper.pos[i], hopper.rot[i])).collect();
+        let seated = slots.len().min(n);
+        let rest: Vec<(Vec3, Quat)> = (0..seated)
+            .map(|i| (hopper.pos[i], hopper.rot[i]))
+            .collect();
         for (i, &(p, q)) in rest.iter().enumerate() {
             hopper.rest(i, p, q);
         }
@@ -141,9 +151,20 @@ impl Driver {
         self.pos.len()
     }
 
+    /// Beans that did not fit the starting pile (always 0 up to the cap).
+    #[cfg(test)]
+    pub fn unseated(&self) -> usize {
+        self.count() - self.rest.len()
+    }
+
     #[cfg(test)]
     pub fn at(&self) -> Where {
         self.at
+    }
+
+    #[cfg(test)]
+    pub fn pan_mut(&mut self) -> &mut PanSim {
+        &mut self.pan
     }
 
     #[cfg(test)]
@@ -842,5 +863,82 @@ mod tests {
             let shown = (0..n).filter(|&i| rig.d.current(i).is_some()).count();
             assert_eq!(shown, n, "{speed}x: every bean ends in the pan");
         }
+    }
+
+    /// The largest piles run the whole hopper to pan chain with nothing
+    /// lost, below the floor, outside a wall or inside an arm.
+    #[test]
+    fn huge_piles_stay_stable_through_charge_drop_and_cool() {
+        for n in [5000usize, 8000] {
+            let mut rig = Rig::new(n);
+            assert_pile_inside_funnel(&rig.d, &format!("{n} start"));
+            rig.cycle.press_enter();
+            let mut k = 0;
+            let mut worst = 0;
+            rig.until_phase(RoastPhase::Done, |r| {
+                k += 1;
+                if k % 8 != 0 {
+                    return;
+                }
+                let rep = r.d.report();
+                worst = worst.max(rep.below_floor + rep.outside_wall + rep.in_box + rep.nonfinite);
+                if r.d.at() == Where::Hopper {
+                    assert_pile_inside_funnel(&r.d, "charge");
+                }
+            });
+            rig.run_secs(4.0, |_| {});
+            let rep = rig.d.report();
+            println!("STABLE n={n} worst={worst} {rep:?}");
+            assert_eq!(worst, 0, "{n} beans: stability counts");
+            assert_eq!(rep.active, n, "{n}: every bean ends in the pan");
+        }
+    }
+
+    /// Beans thrown down at the top speed never pass the pan floor, wall or
+    /// agitator (a fast sweep through a 22 mm bar must still hit it).
+    #[test]
+    fn fast_beans_cannot_tunnel_through_the_pan() {
+        use super::super::geometry::FLOOR_Y;
+        for scale in [12.0f32, 48.0] {
+            let mut rig = Rig::at_speed(600, scale);
+            rig.cycle.press_enter();
+            rig.until_phase(RoastPhase::Cool, |_| {});
+            rig.run_secs(2.0, |_| {});
+            // Fire a volley of fast beans at the floor, the bars and the wall.
+            let n = rig.d.count();
+            for i in 0..200 {
+                let a = i as f32 * 0.7;
+                let rad = 0.05 + 0.33 * hash01(i as u32, 50);
+                let aim = if i % 3 == 0 {
+                    Vec3::new(a.cos(), 0.1, a.sin()) * -6.0
+                } else {
+                    Vec3::new(0.0, -6.0, 0.0)
+                };
+                let p = if i % 3 == 0 {
+                    Vec3::new(a.cos() * 0.3, FLOOR_Y + 0.1, a.sin() * 0.3)
+                } else {
+                    Vec3::new(a.cos() * rad, FLOOR_Y + 0.2, a.sin() * rad)
+                };
+                let id = i % n;
+                rig.d
+                    .pan_mut()
+                    .activate(id, p, aim, Vec3::ZERO, Quat::IDENTITY);
+            }
+            rig.run_secs(0.3, |r| {
+                let rep = r.d.report();
+                assert_eq!(rep.below_floor, 0, "{scale}x {rep:?}");
+                assert_eq!(rep.outside_wall, 0, "{scale}x {rep:?}");
+                assert_eq!(rep.in_box, 0, "{scale}x {rep:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn a_pile_that_cannot_fit_falls_back_to_a_clean_result() {
+        use super::super::hopper::{HopperScene, pile_slots};
+        let scene = HopperScene::new(HOPPER_GRAVITY);
+        assert!(pile_slots(&scene, 2_000_000, BEAN_R).is_none());
+        let d = driver(300);
+        assert_eq!(d.unseated(), 0);
     }
 }
