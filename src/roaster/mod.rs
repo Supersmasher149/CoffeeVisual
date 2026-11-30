@@ -14,6 +14,7 @@ mod materials;
 mod mesh;
 mod parts;
 mod physics;
+pub(crate) mod textures;
 
 use bevy::prelude::*;
 use materials::build_materials;

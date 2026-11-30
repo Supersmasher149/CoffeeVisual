@@ -62,8 +62,10 @@ fn setup(
         Mesh3d(meshes.add(bean::coffee_bean_mesh(96, 64))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgb(0.36, 0.2, 0.1),
-            perceptual_roughness: 0.45,
+            perceptual_roughness: 0.4,
             reflectance: 0.35,
+            clearcoat: 0.25,
+            clearcoat_perceptual_roughness: 0.3,
             ..default()
         })),
         Spin,

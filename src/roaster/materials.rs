@@ -120,34 +120,65 @@ pub fn build_materials(
     images: &mut Assets<Image>,
 ) -> HashMap<Mat, Handle<StandardMaterial>> {
     let holes = images.add(perforation_texture());
+    let brushed = images.add(super::textures::brushed_metal_roughness(256));
     let perforated = |tiles: f32| StandardMaterial {
         base_color_texture: Some(holes.clone()),
         uv_transform: Affine2::from_scale(Vec2::splat(tiles)),
         double_sided: true,
         cull_mode: None,
-        ..pbr(Color::WHITE, 0.55, 0.4)
+        ..pbr(Color::WHITE, 0.9, 0.35)
     };
     Mat::ALL
         .into_iter()
         .map(|m| {
             let material = match m {
-                Mat::Black => pbr(Color::srgb(0.035, 0.035, 0.04), 0.1, 0.5),
-                Mat::BlackPanel => pbr(Color::srgb(0.06, 0.06, 0.065), 0.1, 0.6),
+                // Satin powder coat: dark but not black, a faint clearcoat
+                // catches the light on edges.
+                Mat::Black => StandardMaterial {
+                    clearcoat: 0.25,
+                    clearcoat_perceptual_roughness: 0.35,
+                    ..pbr(Color::srgb(0.04, 0.04, 0.045), 0.0, 0.55)
+                },
+                Mat::BlackPanel => StandardMaterial {
+                    clearcoat: 0.15,
+                    clearcoat_perceptual_roughness: 0.45,
+                    ..pbr(Color::srgb(0.05, 0.05, 0.055), 0.0, 0.62)
+                },
                 Mat::Cyclone => pbr(Color::srgb(0.025, 0.025, 0.03), 0.25, 0.4),
-                Mat::Brushed => pbr(Color::srgb(0.72, 0.73, 0.75), 0.7, 0.38),
-                Mat::Steel => pbr(Color::srgb(0.8, 0.8, 0.82), 0.8, 0.28),
-                Mat::Chrome => pbr(Color::srgb(0.9, 0.9, 0.92), 0.9, 0.12),
-                Mat::Brass => pbr(Color::srgb(0.78, 0.55, 0.2), 0.85, 0.3),
+                // Polished stainless (hood): light anisotropic stretch.
+                Mat::Brushed => StandardMaterial {
+                    metallic_roughness_texture: Some(brushed.clone()),
+                    ..pbr(Color::srgb(0.72, 0.73, 0.75), 0.9, 0.3)
+                },
+                // Bright brushed steel (guards, lips, trim).
+                Mat::Steel => StandardMaterial {
+                    metallic_roughness_texture: Some(brushed.clone()),
+                    ..pbr(Color::srgb(0.78, 0.79, 0.81), 0.9, 0.38)
+                },
+                Mat::Chrome => pbr(Color::srgb(0.93, 0.93, 0.95), 1.0, 0.08),
+                Mat::Brass => StandardMaterial {
+                    ..pbr(Color::srgb(0.85, 0.6, 0.25), 1.0, 0.26)
+                },
+                // Thin tinted glass: blended, with a strong specular so
+                // highlights read through the tint.
                 Mat::Glass => StandardMaterial {
                     alpha_mode: AlphaMode::Blend,
-                    ..pbr(Color::srgba(0.25, 0.3, 0.35, 0.45), 0.0, 0.05)
+                    reflectance: 0.6,
+                    specular_tint: Color::WHITE,
+                    ..pbr(Color::srgba(0.45, 0.55, 0.6, 0.22), 0.0, 0.03)
                 },
-                Mat::Rubber => pbr(Color::srgb(0.02, 0.02, 0.02), 0.0, 0.9),
+                Mat::Rubber => StandardMaterial {
+                    reflectance: 0.3,
+                    ..pbr(Color::srgb(0.025, 0.025, 0.027), 0.0, 0.85)
+                },
                 Mat::Dark => pbr(Color::srgb(0.01, 0.01, 0.012), 0.0, 0.9),
-                Mat::Screen => lit(
-                    Color::srgb(0.85, 0.92, 0.95),
-                    LinearRgba::rgb(0.35, 0.5, 0.6),
-                ),
+                Mat::Screen => StandardMaterial {
+                    perceptual_roughness: 0.2,
+                    ..lit(
+                        Color::srgb(0.55, 0.68, 0.75),
+                        LinearRgba::rgb(0.25, 0.38, 0.45),
+                    )
+                },
                 Mat::Green => lit(
                     Color::srgb(0.1, 0.65, 0.2),
                     LinearRgba::rgb(0.0, 0.25, 0.04),

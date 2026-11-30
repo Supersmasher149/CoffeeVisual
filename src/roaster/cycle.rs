@@ -38,6 +38,10 @@ const MAX_BEAN_COUNT: usize = 200_000;
 /// Beans are drawn this much bigger than life (11 mm) so they read on screen.
 const BEAN_DEMO_SCALE: f32 = 2.5;
 const COLOR_STEPS: usize = 40;
+/// Per-bean material variants for each colour step: (brightness factor, roughness offset).
+const BEAN_VARIANTS: usize = 4;
+const BEAN_VARIANT_TWEAKS: [(f32, f32); BEAN_VARIANTS] =
+    [(1.0, 0.0), (0.88, 0.05), (1.1, -0.05), (0.95, 0.08)];
 
 // Scene geometry (metres), see parts.rs.
 const HOPPER_Z: f32 = 0.50;
@@ -609,13 +613,24 @@ fn spawn_beans(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let pool: Vec<Handle<StandardMaterial>> = (0..COLOR_STEPS)
-        .map(|i| {
-            let [r, g, b] = roast_color(i as f32 / (COLOR_STEPS - 1) as f32);
+    // Pool index = colour step * BEAN_VARIANTS + variant. A variant nudges
+    // brightness and roughness, so a batch is not uniform without one
+    // material per bean. Green beans are matte; roasting adds a sheen.
+    let pool: Vec<Handle<StandardMaterial>> = (0..COLOR_STEPS * BEAN_VARIANTS)
+        .map(|k| {
+            let (step, variant) = (k / BEAN_VARIANTS, k % BEAN_VARIANTS);
+            let s = step as f32 / (COLOR_STEPS - 1) as f32;
+            let [r, g, b] = roast_color(s);
+            let (bright, rough) = BEAN_VARIANT_TWEAKS[variant];
+            let sheen = smoothstep(0.35, 0.8, s);
             materials.add(StandardMaterial {
-                base_color: Color::srgb(r, g, b),
-                perceptual_roughness: 0.45,
-                reflectance: 0.35,
+                base_color: Color::srgb(
+                    (r * bright).min(1.0),
+                    (g * bright).min(1.0),
+                    (b * bright).min(1.0),
+                ),
+                perceptual_roughness: (0.66 - 0.3 * sheen + rough).clamp(0.2, 0.9),
+                reflectance: 0.3 + 0.1 * sheen,
                 ..default()
             })
         })
@@ -628,12 +643,18 @@ fn spawn_beans(
             Name::new("RoastBean"),
             bean,
             Mesh3d(mesh.clone()),
-            MeshMaterial3d(pool[0].clone()),
+            MeshMaterial3d(pool[i % BEAN_VARIANTS].clone()),
             Transform::from_translation(bean.pile)
                 .with_scale(Vec3::splat(crate::BEAN_SCALE * BEAN_DEMO_SCALE)),
         ));
     }
     commands.insert_resource(BeanMaterials(pool));
+}
+
+/// Pool slot for a bean at colour parameter `s`: its step plus its fixed variant.
+fn pool_index(bean: &Bean, s: f32) -> usize {
+    let step = (s.clamp(0.0, 1.0) * (COLOR_STEPS - 1) as f32).round() as usize;
+    step * BEAN_VARIANTS + bean.idx as usize % BEAN_VARIANTS
 }
 
 pub(super) fn animate_beans(
@@ -656,9 +677,7 @@ pub(super) fn animate_beans(
     for (mut bean, mut t, mut vis, mut mat) in &mut q {
         let phi = agitator.0;
         if simulated {
-            let idx = (bean.color_s(cycle.phase, cycle.elapsed).clamp(0.0, 1.0)
-                * (COLOR_STEPS - 1) as f32)
-                .round() as usize;
+            let idx = pool_index(&bean, bean.color_s(cycle.phase, cycle.elapsed));
             if idx != bean.mat {
                 bean.mat = idx;
                 mat.0 = pool.0[idx].clone();
@@ -685,7 +704,7 @@ pub(super) fn animate_beans(
         t.translation = p.pos;
         t.rotation = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_z(p.tumble);
         let s = bean.color_s(cycle.phase, cycle.elapsed);
-        let idx = (s.clamp(0.0, 1.0) * (COLOR_STEPS - 1) as f32).round() as usize;
+        let idx = pool_index(&bean, s);
         if idx != bean.mat {
             bean.mat = idx;
             mat.0 = pool.0[idx].clone();

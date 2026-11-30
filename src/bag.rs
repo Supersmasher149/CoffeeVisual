@@ -6,7 +6,9 @@
 //! and leave a lighter label band on the front, which `StandardMaterial`
 //! multiplies into its base colour.
 
+use crate::roaster::textures::kraft_paper;
 use bevy::asset::RenderAssetUsages;
+use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use std::f32::consts::TAU;
@@ -33,10 +35,10 @@ fn section(theta: f32, w: f32, d: f32) -> (f32, f32) {
     )
 }
 
-/// Returns (position, vertex shade 0..1) for height fraction `t` (0..1) and
+/// Returns (position, vertex colour) for height fraction `t` (0..1) and
 /// section angle `theta`. `scale` shrinks the section toward the centre and is
 /// used to close the flat base.
-fn bag_point(t: f32, theta: f32, scale: f32) -> (Vec3, f32) {
+fn bag_point(t: f32, theta: f32, scale: f32) -> (Vec3, [f32; 3]) {
     // Sides pinch in slightly toward the top; the body bulges a little mid-way.
     let w = HALF_WIDTH * (1.0 - 0.1 * smoothstep(0.5, 1.0, t));
     let belly = 1.0 + 0.12 * (std::f32::consts::PI * t).sin();
@@ -54,11 +56,19 @@ fn bag_point(t: f32, theta: f32, scale: f32) -> (Vec3, f32) {
 
     // Dark seal, light front label band, mid-tone elsewhere.
     let front = smoothstep(-0.1, 0.3, z / HALF_DEPTH);
-    let label = smoothstep(0.28, 0.33, t)
-        * smoothstep(0.68, 0.63, t)
-        * smoothstep(0.85, 0.7, (x / HALF_WIDTH).abs())
+    let label = smoothstep(0.29, 0.31, t)
+        * smoothstep(0.69, 0.67, t)
+        * smoothstep(0.84, 0.8, (x / HALF_WIDTH).abs())
         * front;
-    let shade = (0.8 + 0.2 * label) * (1.0 - 0.45 * seal);
+    // Crimp: darker troughs along the seal. The label is a cream, brighter
+    // tint (above 1.0 on purpose: it multiplies the darker kraft texture).
+    let crimp = 1.0 - 0.18 * seal * (0.5 + 0.5 * (x * 38.0).sin());
+    let body = (0.85 + 0.15 * (1.0 - label)) * (1.0 - 0.35 * seal) * crimp;
+    let shade = [
+        body + 0.62 * label,
+        body + 0.78 * label,
+        body + 0.92 * label,
+    ];
     (Vec3::new(x, y, z), shade)
 }
 
@@ -84,7 +94,7 @@ pub fn coffee_bag_mesh(lon: u32, rows: u32) -> Mesh {
             let theta = TAU * j as f32 / lon as f32;
             let (p, shade) = bag_point(t, theta, scale);
             positions.push(p.to_array());
-            colors.push([shade, shade, shade, 1.0]);
+            colors.push([shade[0], shade[1], shade[2], 1.0]);
             uvs.push([j as f32 / lon as f32, r as f32 / rings as f32]);
         }
     }
@@ -157,13 +167,16 @@ fn spawn_bag(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     commands.spawn((
         Mesh3d(meshes.add(coffee_bag_mesh(96, 64))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.72, 0.52, 0.32), // kraft paper
-            perceptual_roughness: 0.85,
-            reflectance: 0.15,
+            // Kraft paper: fibre texture (vertex colours add the label and seal).
+            base_color_texture: Some(images.add(kraft_paper(512))),
+            uv_transform: Affine2::from_scale(Vec2::new(4.0, 3.0)),
+            perceptual_roughness: 0.95,
+            reflectance: 0.08,
             ..default()
         })),
         // The mesh is ~2.6 units tall; scale to a ~0.3 m pouch resting on the floor, beside the bean.
