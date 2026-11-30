@@ -356,7 +356,18 @@ class Runner:
                 told = time.time()
             time.sleep(2)
 
+    def wait_pressure(self):
+        """Never start while macOS memory pressure is already warn or worse
+        (the watchdog would kill the run at once); wait, with a cap."""
+        t0 = time.time()
+        while (memory_pressure_level() or 1) >= 2:
+            if time.time() - t0 > self.args.wait_quiet_max:
+                raise SystemExit("macOS memory pressure stayed at warn or worse; not starting")
+            log("waiting for macOS memory pressure to return to normal ...")
+            time.sleep(10)
+
     def wait_quiet(self):
+        self.wait_pressure()
         if not self.args.wait_quiet:
             return
         t0 = time.time()
