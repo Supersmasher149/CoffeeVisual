@@ -345,6 +345,7 @@ impl Driver {
 
 #[cfg(test)]
 mod tests {
+    use super::super::geometry::{HUB_R, WALL_R};
     use super::super::hopper::{EXIT_Y, WALL_CLEARANCE};
     use super::*;
     use crate::roaster::cycle::{RoastCycle, TIME_SCALE, desired_controls};
@@ -666,5 +667,139 @@ mod tests {
             }
             assert_pile_inside_funnel(&rig.d, "after reset");
         }
+    }
+
+    /// Width of the outer band that must not collect beans.
+    const BAND: f32 = 0.02;
+
+    /// Share of the floor (hub excluded) that lies in the outer band.
+    fn band_share() -> f32 {
+        let r = WALL_R;
+        let inner = r - BAND;
+        (r * r - inner * inner) / (r * r - HUB_R * HUB_R)
+    }
+
+    struct WallStats {
+        /// Fraction of beans in the band at each requested second of Cool.
+        fractions: Vec<(f32, f32)>,
+        /// Lengths (s) of the continuous stays in the band that ended.
+        stays: Vec<f32>,
+        /// Longest stay so far, ended or not.
+        longest: f32,
+        /// Band beans at the 5 s mark of the window that moved under 2 cm in
+        /// the 5 s after it, and how many were in the band then.
+        stuck: (usize, usize),
+    }
+
+    /// Runs the cycle to Cool with the agitator held on, and watches how many
+    /// beans sit in the outer band against the wall.
+    fn measure_wall(n: usize, secs: f32, at: &[f32]) -> WallStats {
+        let mut rig = Rig::new(n);
+        rig.cycle.press_enter();
+        rig.until_phase(RoastPhase::Cool, |_| {});
+        let mut agitator = rig.agitator;
+        let mut speed = rig.agitator_speed;
+        let mut in_band_since: Vec<Option<f32>> = vec![None; n];
+        let mut stats = WallStats {
+            fractions: Vec::new(),
+            stays: Vec::new(),
+            longest: 0.0,
+            stuck: (0, 0),
+        };
+        let mut snapshot: Vec<(usize, Vec3)> = Vec::new();
+        let mut next = 0;
+        let steps = (secs / DT) as usize;
+        for k in 0..steps {
+            let t = k as f32 * DT;
+            speed += (0.9 - speed) * 0.03;
+            agitator += speed * DT;
+            rig.d.tick(&Tick {
+                phase: RoastPhase::Cool,
+                elapsed: 0.0,
+                agitator,
+                gate: 0.0,
+                dt: DT,
+            });
+            let pan = rig.d.pan();
+            let mut inside = 0;
+            for i in 0..n {
+                let p = pan.pos[i];
+                let near = pan.state[i] != 0 && p.x.hypot(p.z) > WALL_R - BAND;
+                match (near, in_band_since[i]) {
+                    (true, None) => in_band_since[i] = Some(t),
+                    (false, Some(t0)) => {
+                        stats.stays.push(t - t0);
+                        stats.longest = stats.longest.max(t - t0);
+                        in_band_since[i] = None;
+                    }
+                    _ => {}
+                }
+                inside += near as usize;
+            }
+            if k == (5.0 / DT) as usize {
+                snapshot = (0..n)
+                    .filter(|&i| in_band_since[i].is_some())
+                    .map(|i| (i, pan.pos[i]))
+                    .collect();
+            }
+            if k == (10.0 / DT) as usize {
+                stats.stuck = (
+                    snapshot
+                        .iter()
+                        .filter(|(i, p)| pan.pos[*i].distance(*p) < 0.02)
+                        .count(),
+                    snapshot.len(),
+                );
+            }
+            if next < at.len() && t >= at[next] {
+                stats.fractions.push((at[next], inside as f32 / n as f32));
+                next += 1;
+            }
+        }
+        for t0 in in_band_since.into_iter().flatten() {
+            stats.longest = stats.longest.max(secs - t0);
+            stats.stays.push(secs - t0);
+        }
+        stats
+    }
+
+    #[test]
+    #[ignore]
+    fn report_wall_band_numbers() {
+        let s = measure_wall(3000, 31.0, &[5.0, 15.0, 30.0]);
+        let mut st = s.stays.clone();
+        st.sort_by(f32::total_cmp);
+        let median = st.get(st.len() / 2).copied().unwrap_or(0.0);
+        let over3 = st.iter().filter(|&&d| d > 3.0).count();
+        println!("WALLSTUCK {:?} (stuck, in band)", s.stuck);
+        println!(
+            "WALLBAND even={:.3} fractions={:?} stays={} median_stay={median:.2}s longest={:.1}s stays_over_3s={over3}",
+            band_share(),
+            s.fractions,
+            st.len(),
+            s.longest
+        );
+    }
+
+    #[test]
+    fn beans_do_not_bank_up_or_stick_at_the_pan_wall() {
+        let s = measure_wall(3000, 16.0, &[5.0, 15.0]);
+        for &(t, f) in &s.fractions {
+            assert!(
+                f <= 1.5 * band_share(),
+                "{:.1}% of beans within {BAND} m of the wall at {t} s; an even spread is {:.1}%",
+                100.0 * f,
+                100.0 * band_share()
+            );
+        }
+        let mut st = s.stays.clone();
+        st.sort_by(f32::total_cmp);
+        // The bars pass a given spot every ~1.75 s: a typical stay is a pass or two.
+        assert!(st[st.len() / 2] < 3.5, "median stay {}", st[st.len() / 2]);
+        let (stuck, total) = s.stuck;
+        assert!(
+            stuck * 50 <= total,
+            "{stuck} of {total} wall beans did not move 2 cm in 5 s"
+        );
     }
 }

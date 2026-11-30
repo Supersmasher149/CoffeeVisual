@@ -15,7 +15,9 @@ use bevy::prelude::*;
 /// Contacts found for one bean: each is a push-out `Contact` and the velocity
 /// of the collider at that point (zero for fixed parts).
 pub struct Hits {
-    pub items: [(Contact, Vec3); 8],
+    pub items: [(Contact, Vec3); 12],
+    /// Friction coefficient of each contact's collider.
+    mu: [f32; 12],
     pub n: usize,
 }
 
@@ -26,15 +28,21 @@ impl Hits {
             depth: 0.0,
         };
         Self {
-            items: [(blank, Vec3::ZERO); 8],
+            items: [(blank, Vec3::ZERO); 12],
+            mu: [MU_COLLIDER; 12],
             n: 0,
         }
     }
     pub fn push(&mut self, c: Option<Contact>, vc: Vec3) {
+        self.push_mu(c, vc, MU_COLLIDER);
+    }
+    /// Like `push`, for a collider with its own friction coefficient.
+    pub fn push_mu(&mut self, c: Option<Contact>, vc: Vec3, mu: f32) {
         if let Some(c) = c
             && self.n < self.items.len()
         {
             self.items[self.n] = (c, vc);
+            self.mu[self.n] = mu;
             self.n += 1;
         }
     }
@@ -87,7 +95,10 @@ const REST_BEAN: f32 = 0.2;
 /// Closing speed below which nothing bounces.
 const REST_THRESHOLD: f32 = 0.25;
 const MU_BEAN: f32 = 0.5;
-const MU_COLLIDER: f32 = 0.6;
+/// Friction of the floor, hub and agitator steel.
+pub const MU_COLLIDER: f32 = 0.6;
+/// Friction of the pan wall: polished steel, so beans slide along it.
+pub const MU_WALL: f32 = 0.08;
 /// Largest single position correction, to keep fresh overlaps gentle.
 const MAX_PUSH: f32 = 0.0025;
 /// Pairs this close (beyond touching) are kept in the contact list.
@@ -349,8 +360,8 @@ impl<S: Scene> Sim<S> {
                 }
                 hits.n = 0;
                 self.scene.static_contacts(self.pos[i], r, &mut hits);
-                for &(c, vc) in hits.as_slice() {
-                    self.apply(i, c, vc, MU_COLLIDER, first, dt);
+                for (k, &(c, vc)) in hits.as_slice().iter().enumerate() {
+                    self.apply(i, c, vc, hits.mu[k], first, dt);
                 }
                 continue;
             }
@@ -371,8 +382,8 @@ impl<S: Scene> Sim<S> {
             }
             hits.n = 0;
             self.scene.moving_contacts(self.pos[i], r, &mut hits);
-            for &(c, vc) in hits.as_slice() {
-                self.apply(i, c, vc, MU_COLLIDER, first, dt);
+            for (k, &(c, vc)) in hits.as_slice().iter().enumerate() {
+                self.apply(i, c, vc, hits.mu[k], first, dt);
             }
         }
     }

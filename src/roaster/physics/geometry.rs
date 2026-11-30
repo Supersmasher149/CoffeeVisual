@@ -4,6 +4,7 @@
 //! All positions are in the *pan frame*: x and z are relative to the pan
 //! centre (world z = `PAN_CENTRE_Z` + z), y is the world height.
 
+use super::super::parts::{AGITATOR_ARM_HALF, BLADE_YAW, PADDLE_HALF, PADDLE_R, PADDLE_YAW};
 use bevy::prelude::*;
 
 /// World z of the pan's centre line.
@@ -44,9 +45,12 @@ impl Obb {
     }
 }
 
-/// The agitator's steel parts at agitator angle `phi`: two crossed bars and
-/// four blades (see `parts.rs`).
-pub fn agitator_boxes(phi: f32) -> [Obb; 6] {
+/// Number of boxes in [`agitator_boxes`].
+pub const AGITATOR_BOXES: usize = 10;
+
+/// The agitator's steel parts at agitator angle `phi`: two crossed bars, four
+/// blades and four outer paddles (see `parts.rs`).
+pub fn agitator_boxes(phi: f32) -> [Obb; AGITATOR_BOXES] {
     let spin = Quat::from_rotation_y(phi);
     let at = |centre: Vec3, local: Quat, half: Vec3| {
         let q = spin * local;
@@ -56,7 +60,7 @@ pub fn agitator_boxes(phi: f32) -> [Obb; 6] {
             half,
         }
     };
-    let arm_half = Vec3::new(0.38, 0.007, 0.011);
+    let arm_half = Vec3::new(AGITATOR_ARM_HALF, 0.007, 0.011);
     let blade_half = Vec3::new(0.015, 0.0165, 0.045);
     let yaw0 = Quat::from_rotation_y(super::super::parts::AGITATOR_ARM_YAW);
     let yaw1 =
@@ -65,8 +69,15 @@ pub fn agitator_boxes(phi: f32) -> [Obb; 6] {
     let blade = |yaw: Quat, s: f32| {
         at(
             yaw * Vec3::new(s * 0.30, 0.0165, 0.0),
-            yaw * Quat::from_rotation_y(0.5),
+            yaw * Quat::from_rotation_y(BLADE_YAW),
             blade_half,
+        )
+    };
+    let paddle = |yaw: Quat, s: f32| {
+        at(
+            yaw * Vec3::new(s * PADDLE_R, PADDLE_HALF.y, 0.0),
+            yaw * Quat::from_rotation_y(PADDLE_YAW),
+            PADDLE_HALF,
         )
     };
     [
@@ -76,6 +87,10 @@ pub fn agitator_boxes(phi: f32) -> [Obb; 6] {
         blade(yaw0, 1.0),
         blade(yaw1, -1.0),
         blade(yaw1, 1.0),
+        paddle(yaw0, -1.0),
+        paddle(yaw0, 1.0),
+        paddle(yaw1, -1.0),
+        paddle(yaw1, 1.0),
     ]
 }
 
@@ -263,7 +278,7 @@ mod tests {
         let b = agitator_boxes(std::f32::consts::FRAC_PI_2);
         // A quarter turn maps the first bar onto the second.
         assert!((a[1].centre - b[0].centre).length() < 1e-5);
-        let tip = a[0].centre + a[0].rot * Vec3::new(0.37, 0.0, 0.0);
+        let tip = a[0].centre + a[0].rot * Vec3::new(AGITATOR_ARM_HALF - 0.01, 0.0, 0.0);
         assert!(a[0].contains(tip));
         assert!(!a[0].contains(tip + a[0].rot * Vec3::new(0.05, 0.0, 0.0)));
     }

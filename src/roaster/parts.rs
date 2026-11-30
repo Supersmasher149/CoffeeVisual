@@ -649,15 +649,28 @@ fn cooling_pan(b: &mut Builder, root: usize) {
             "AgitatorArm",
             ag,
             Transform::from_translation(Vec3::new(0.0, 0.035, 0.0)).with_rotation(yaw),
-            cuboid(0.76, 0.014, 0.022),
+            cuboid(2.0 * AGITATOR_ARM_HALF, 0.014, 0.022),
             Mat::Steel,
         );
         for s in [-1.0f32, 1.0] {
+            // Outer paddle: sweeps the wall and turns beans back inward.
+            b.part(
+                "AgitatorPaddle",
+                ag,
+                Transform::from_translation(yaw * Vec3::new(s * PADDLE_R, PADDLE_HALF.y, 0.0))
+                    .with_rotation(yaw * Quat::from_rotation_y(PADDLE_YAW)),
+                cuboid(
+                    2.0 * PADDLE_HALF.x,
+                    2.0 * PADDLE_HALF.y,
+                    2.0 * PADDLE_HALF.z,
+                ),
+                Mat::Steel,
+            );
             b.part(
                 "AgitatorBlade",
                 ag,
                 Transform::from_translation(yaw * Vec3::new(s * 0.30, 0.0165, 0.0))
-                    .with_rotation(yaw * Quat::from_rotation_y(0.5)),
+                    .with_rotation(yaw * Quat::from_rotation_y(BLADE_YAW)),
                 cuboid(0.03, 0.033, 0.09),
                 Mat::Steel,
             );
@@ -668,6 +681,17 @@ fn cooling_pan(b: &mut Builder, root: usize) {
 /// Rest yaw of the first agitator bar; the two bars cross at 90 degrees, so
 /// the four arms are at this yaw plus multiples of a quarter turn.
 pub const AGITATOR_ARM_YAW: f32 = 0.3;
+/// Half length of an agitator bar. The pan wall is at 0.412, so the tips come
+/// within a few millimetres of it and nothing can bank up behind them.
+/// Yaw of the mid-arm blades. Negative slants them so they turn beans towards
+/// the centre rather than the wall.
+pub const BLADE_YAW: f32 = -0.5;
+pub const AGITATOR_ARM_HALF: f32 = 0.405;
+/// The outer paddle on each bar end: centre radius, half extents (box frame)
+/// and yaw. Its slant turns the beans it meets towards the centre.
+pub const PADDLE_R: f32 = 0.369;
+pub const PADDLE_HALF: Vec3 = Vec3::new(0.012, 0.025, 0.034);
+pub const PADDLE_YAW: f32 = -1.0;
 
 fn console(b: &mut Builder, root: usize) {
     let x = -0.433;
