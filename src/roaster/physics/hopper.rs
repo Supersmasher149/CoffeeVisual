@@ -240,24 +240,36 @@ impl Scene for HopperScene {
     }
 }
 
-/// Bean radius for a hopper of `count` beans: the physical one when they
-/// fit, smaller (so the pile still fits the funnel) when there are many.
-pub fn pile_radius(count: usize) -> f32 {
-    let scene = HopperScene::new(9.81);
+/// Smallest bean radius the pile may shrink to (half the real one).
+const MIN_PILE_R: f32 = 0.5 * BEAN_R;
+
+/// Bean radius and starting slots for a hopper of `count` beans: the
+/// physical radius when they fit, smaller (so the pile still fits the
+/// funnel) when there are many. If even the smallest radius cannot hold them
+/// all, the slots that do fit are returned (fewer than `count`) and the
+/// caller leaves the rest out rather than stacking them on one spot.
+pub fn pile_layout(scene: &HopperScene, count: usize) -> (f32, Vec<Vec3>) {
     let mut r = BEAN_R;
-    for _ in 0..60 {
-        if pile_slots(&scene, count, r).is_some() {
-            return r;
+    loop {
+        let (slots, fits) = fill_slots(scene, count, r);
+        if fits || r * 0.97 < MIN_PILE_R {
+            return (r, slots);
         }
         r *= 0.97;
     }
-    r
 }
 
 /// Positions of `count` beans packed in a hex lattice from the gate up, each
 /// layer clipped to the funnel; `None` when the pile would rise above the
 /// freeboard line. Bottom layers come first.
+#[cfg(test)]
 pub fn pile_slots(scene: &HopperScene, count: usize, r: f32) -> Option<Vec<Vec3>> {
+    let (slots, fits) = fill_slots(scene, count, r);
+    fits.then_some(slots)
+}
+
+/// As [`pile_slots`], but returns what fitted and whether that was all.
+fn fill_slots(scene: &HopperScene, count: usize, r: f32) -> (Vec<Vec3>, bool) {
     let rmax = r * 1.08;
     let s = 2.0 * rmax * 1.04;
     let dy = s * 0.8;
@@ -268,7 +280,7 @@ pub fn pile_slots(scene: &HopperScene, count: usize, r: f32) -> Option<Vec<Vec3>
     while out.len() < count {
         let y = GATE_Y + rmax * 1.05 + layer as f32 * dy;
         if y > top {
-            return None;
+            return (out, false);
         }
         let limit = scene.centre_limit(y, clear);
         let shift = if layer % 2 == 1 {
@@ -293,8 +305,8 @@ pub fn pile_slots(scene: &HopperScene, count: usize, r: f32) -> Option<Vec<Vec3>
         out.extend(row.into_iter().take(room));
         layer += 1;
         if layer > 400 {
-            return None;
+            return (out, false);
         }
     }
-    Some(out)
+    (out, true)
 }
