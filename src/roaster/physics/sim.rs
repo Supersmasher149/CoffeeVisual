@@ -206,31 +206,32 @@ fn solve_pair(
     first: bool,
     hits: &mut Vec<PairHit>,
 ) {
-    let (bi, bj) = (bodies[i], bodies[j]);
-    if bi.state == ASLEEP && bj.state == ASLEEP {
+    let (si, sj) = (bodies[i].state, bodies[j].state);
+    if si == ASLEEP && sj == ASLEEP {
         return;
     }
-    let d = bi.pos - bj.pos;
-    let min = bi.r + bj.r;
+    let (ppi, ppj) = (bodies[i].pos, bodies[j].pos);
+    let d = ppi - ppj;
+    let min = bodies[i].r + bodies[j].r;
     let d2 = d.length_squared();
     // Written so that a NaN distance also skips the pair.
     if d2 >= min * min || d2.is_nan() {
         return;
     }
     let (wi, wj) = (
-        if bi.state == ASLEEP { 0.0 } else { 1.0 },
-        if bj.state == ASLEEP { 0.0 } else { 1.0 },
+        if si == ASLEEP { 0.0 } else { 1.0 },
+        if sj == ASLEEP { 0.0 } else { 1.0 },
     );
     let dist = d2.sqrt();
     let n = if dist > 1e-7 { d / dist } else { Vec3::Y };
     let depth = (min - dist).min(MAX_PUSH);
     let total = wi + wj;
     let (mut pi, mut pj) = (
-        bi.pos + n * depth * (wi / total),
-        bj.pos - n * depth * (wj / total),
+        ppi + n * depth * (wi / total),
+        ppj - n * depth * (wj / total),
     );
     // Position-level friction on the relative tangential motion.
-    let rel = (pi - bi.prev) - (pj - bj.prev);
+    let rel = (pi - bodies[i].prev) - (pj - bodies[j].prev);
     let tang = rel - n * rel.dot(n);
     let mag = tang.length();
     if mag > 1e-9 {
@@ -243,7 +244,7 @@ fn solve_pair(
     bodies[j].pos = pj;
     bodies[j].contact -= n;
     if first {
-        let vn = (bi.vel - bj.vel).dot(n);
+        let vn = (bodies[i].vel - bodies[j].vel).dot(n);
         if vn < -REST_THRESHOLD {
             hits.push((base + i as u32, base + j as u32, n, vn));
         }
@@ -449,6 +450,7 @@ impl<S: Scene> Sim<S> {
         self.time += dt;
     }
 
+    #[cfg_attr(test, allow(unused_assignments))]
     fn substep(&mut self, dt: f32) {
         let n = self.count();
         let g = self.scene.gravity();
@@ -490,8 +492,9 @@ impl<S: Scene> Sim<S> {
         self.pair_hits.clear();
         let state = &self.state;
         self.grid.rebuild(&self.pos, |i| state[i] != INACTIVE);
-        self.gather();
         lap!(1);
+        self.gather();
+        lap!(4);
         self.find_pairs(dt);
         lap!(2);
         for it in 0..ITERS {
@@ -548,29 +551,8 @@ impl<S: Scene> Sim<S> {
 
     /// Copies the active beans into slot order and splits them into slabs.
     fn gather(&mut self) {
-        let order = self.grid.ids();
-        self.bodies.clear();
-        self.cand.clear();
-        self.cand_state.clear();
-        for &id in order {
-            let i = id as usize;
-            self.bodies.push(Body {
-                pos: self.pos[i],
-                prev: self.prev[i],
-                vel: self.vel[i],
-                contact: Vec3::ZERO,
-                imp_n: Vec3::ZERO,
-                imp_vc: Vec3::ZERO,
-                r: self.radius[i],
-                imp_vn: 0.0,
-                state: self.state[i],
-                woke: false,
-            });
-            self.cand.push(self.pos[i].extend(self.radius[i]));
-            self.cand_state.push(self.state[i]);
-        }
+        let n = self.grid.ids().len();
         // Slabs of about equal bean count, cut at z planes.
-        let n = order.len();
         let planes = self.grid.planes();
         let want = if n >= PAR_MIN { SLABS } else { 1 };
         self.slabs.clear();
@@ -594,6 +576,47 @@ impl<S: Scene> Sim<S> {
                 z0 = z1;
             }
         }
+        let blank = Body {
+            pos: Vec3::ZERO,
+            prev: Vec3::ZERO,
+            vel: Vec3::ZERO,
+            contact: Vec3::ZERO,
+            imp_n: Vec3::ZERO,
+            imp_vc: Vec3::ZERO,
+            r: 0.0,
+            imp_vn: 0.0,
+            state: INACTIVE,
+            woke: false,
+        };
+        self.bodies.clear();
+        self.bodies.resize(n, blank);
+        self.cand.clear();
+        self.cand.resize(n, Vec4::ZERO);
+        self.cand_state.clear();
+        self.cand_state.resize(n, 0);
+        let (pos, prev, vel, radius, state) =
+            (&self.pos, &self.prev, &self.vel, &self.radius, &self.state);
+        let order = self.grid.ids();
+        let jobs = Self::slab_slices(&self.slabs, &mut self.bodies)
+            .into_iter()
+            .zip(Self::slab_slices(&self.slabs, &mut self.cand))
+            .zip(Self::slab_slices(&self.slabs, &mut self.cand_state))
+            .zip(&self.slabs);
+        par_each(jobs, |(((bodies, cand), cstate), slab)| {
+            for (k, b) in bodies.iter_mut().enumerate() {
+                let i = order[slab.lo + k] as usize;
+                *b = Body {
+                    pos: pos[i],
+                    prev: prev[i],
+                    vel: vel[i],
+                    r: radius[i],
+                    state: state[i],
+                    ..blank
+                };
+                cand[k] = pos[i].extend(radius[i]);
+                cstate[k] = state[i];
+            }
+        });
         if self.outs.len() < self.slabs.len() {
             self.outs.resize_with(self.slabs.len(), SlabOut::default);
         }
@@ -671,7 +694,7 @@ impl<S: Scene> Sim<S> {
     }
 
     /// Splits the bodies into one mutable slice per slab.
-    fn slab_slices<'a>(slabs: &[Slab], mut rest: &'a mut [Body]) -> Vec<&'a mut [Body]> {
+    fn slab_slices<'a, T>(slabs: &[Slab], mut rest: &'a mut [T]) -> Vec<&'a mut [T]> {
         let mut out = Vec::with_capacity(slabs.len());
         for s in slabs {
             let (head, tail) = rest.split_at_mut(s.hi - s.lo);
@@ -683,6 +706,22 @@ impl<S: Scene> Sim<S> {
 
     /// One projection round: bean-bean pairs, then the colliders.
     fn solve_round(&mut self, first: bool, dt: f32) {
+        // Pairs between slabs first, in order, on one thread. They are few.
+        let mut cross_hits = Vec::new();
+        for &(a, b) in &self.cross {
+            solve_pair(
+                &mut self.bodies,
+                0,
+                a as usize,
+                b as usize,
+                first,
+                &mut cross_hits,
+            );
+        }
+        // Then each slab on its own: its inner pairs, and then its beans
+        // against the colliders (the pan is a hard limit, so it goes last
+        // and crowding against the arms can never push a bean through it).
+        let scene = &self.scene;
         let slabs = &self.slabs;
         let jobs = Self::slab_slices(slabs, &mut self.bodies)
             .into_iter()
@@ -700,19 +739,8 @@ impl<S: Scene> Sim<S> {
                     &mut out.hits,
                 );
             }
+            solve_colliders(scene, bodies, first, dt);
         });
-        // Pairs between slabs, in order, once the slabs are done.
-        let mut cross_hits = Vec::new();
-        for &(a, b) in &self.cross {
-            solve_pair(
-                &mut self.bodies,
-                0,
-                a as usize,
-                b as usize,
-                first,
-                &mut cross_hits,
-            );
-        }
         if first {
             let order = self.grid.ids();
             self.pair_hits.clear();
@@ -725,9 +753,6 @@ impl<S: Scene> Sim<S> {
                     .push((order[a as usize], order[b as usize], n, vn));
             }
         }
-        let scene = &self.scene;
-        let jobs = Self::slab_slices(&self.slabs, &mut self.bodies);
-        par_each(jobs, |bodies| solve_colliders(scene, bodies, first, dt));
     }
 
     fn finish_velocities(&mut self, dt: f32) {
@@ -1034,7 +1059,9 @@ mod tests {
                 .iter()
                 .map(|x| format!("{:.3}", *x as f64 / 1e6 / steps as f64))
                 .collect();
-            println!("STAGES move,gather,pairs,rounds,-,finish ms/step: {st:?}");
+            println!(
+                "STAGES move,grid,pairs,rounds,gather,finish ms/step (rounds = bean-bean + colliders): {st:?}"
+            );
             println!(
                 "BENCHSIM n={n} ms/step={:.2} awake={} asleep={}",
                 (cpu_ns() - t0) as f64 / 1e6 / steps as f64,

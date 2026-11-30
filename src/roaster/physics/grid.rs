@@ -5,7 +5,9 @@ use bevy::prelude::*;
 pub struct Grid {
     origin: Vec3,
     inv_cell: f32,
+    /// Cells in use this rebuild (the y extent shrinks to the highest bean).
     dims: [usize; 3],
+    max_dims: [usize; 3],
     /// `start[c]..start[c + 1]` indexes `sorted` for cell `c`.
     start: Vec<u32>,
     sorted: Vec<u32>,
@@ -23,6 +25,7 @@ impl Grid {
             origin: min,
             inv_cell: 1.0 / cell,
             dims,
+            max_dims: dims,
             start: vec![0; dims[0] * dims[1] * dims[2] + 1],
             sorted: Vec::new(),
             cell_of: Vec::new(),
@@ -47,7 +50,19 @@ impl Grid {
     /// Rebuilds from `points` (indexed by id); only ids for which `active`
     /// is true are stored.
     pub fn rebuild(&mut self, points: &[Vec3], active: impl Fn(usize) -> bool) {
-        self.start.fill(0);
+        // Only as many layers of cells as the highest bean needs: a settled
+        // pile fills the bottom of a tall box, and the empty cells above it
+        // would cost a prefix sum and a scan every sub-step.
+        let top = points
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| active(i))
+            .fold(f32::MIN, |m, (_, p)| m.max(p.y));
+        let layers = ((top - self.origin.y) * self.inv_cell).floor().max(0.0) as usize;
+        let layers = layers.saturating_add(1);
+        self.dims[1] = layers.min(self.max_dims[1]);
+        let cells = self.dims[0] * self.dims[1] * self.dims[2];
+        self.start[..=cells].fill(0);
         self.cell_of.clear();
         self.cell_of.resize(points.len(), u32::MAX);
         let mut n = 0;
@@ -59,14 +74,14 @@ impl Grid {
                 n += 1;
             }
         }
-        for c in 0..self.start.len() - 1 {
+        for c in 0..cells {
             self.start[c + 1] += self.start[c];
         }
         self.sorted.clear();
         self.sorted.resize(n, 0);
         // Second pass: place ids at a moving cursor per cell.
         self.cursor.clear();
-        self.cursor.extend_from_slice(&self.start);
+        self.cursor.extend_from_slice(&self.start[..=cells]);
         for (i, &c) in self.cell_of.iter().enumerate() {
             if c != u32::MAX {
                 let at = &mut self.cursor[c as usize];
