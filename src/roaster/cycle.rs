@@ -3,11 +3,11 @@
 //! The cycle never moves roaster parts itself. It *sends* [`RoasterCommand`]s
 //! and reads [`RoasterControls`]; the controls plugin animates the gates,
 //! drum and agitator. This module adds the beans (one shared mesh, a small
-//! pool of materials, scripted kinematic paths, no physics), a console
-//! readout and a help line. Temperatures are for looks only.
+//! pool of materials, scripted kinematic paths, no physics). The readout and
+//! buttons live in `crate::ui`. Temperatures are for looks only.
 //!
-//! Keys: `Enter` starts the cycle, skips to the next phase, or resets after
-//! `Done`; `Esc` aborts with an emergency stop.
+//! `Enter` starts the cycle, skips to the next phase, or resets after `Done`;
+//! `Esc` aborts with an emergency stop. Both are [`CycleAction`] messages.
 
 use super::controls::{AgitatorAngle, RoasterCommand, RoasterControls, drive_rotors};
 use super::parts::AGITATOR_ARM_YAW;
@@ -717,23 +717,46 @@ pub(super) fn animate_beans(
 
 // ------------------------------------------------------------ driving
 
+/// A request to the roast cycle. The keyboard (`Enter`, `Esc`) and the on-screen
+/// buttons both send these; nothing else drives the cycle by hand.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CycleAction {
+    /// Enter: start from Idle, skip to the next phase, or reset after Done.
+    Next,
+    /// Esc: back to Idle with an emergency stop.
+    Abort,
+}
+
+fn cycle_keys(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<CycleAction>) {
+    if keys.just_pressed(KeyCode::Escape) {
+        out.write(CycleAction::Abort);
+    } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+        out.write(CycleAction::Next);
+    }
+}
+
 fn drive_cycle(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    mut actions: MessageReader<CycleAction>,
     controls: Res<RoasterControls>,
     mut cycle: ResMut<RoastCycle>,
     mut out: MessageWriter<RoasterCommand>,
 ) {
     let mut cur = *controls;
     let mut sent: Vec<RoasterCommand> = Vec::new();
-    if keys.just_pressed(KeyCode::Escape) {
-        cycle.abort();
-        sent.push(RoasterCommand::EmergencyStop);
-        cur.apply(RoasterCommand::EmergencyStop);
-    } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
-        cycle.press_enter();
-    } else {
-        cycle.step(time.delta_secs().min(0.1) * TIME_SCALE);
+    // Abort wins over Next, as Esc did over Enter.
+    let want = actions.read().fold(None, |acc, a| match (acc, a) {
+        (Some(CycleAction::Abort), _) => acc,
+        _ => Some(*a),
+    });
+    match want {
+        Some(CycleAction::Abort) => {
+            cycle.abort();
+            sent.push(RoasterCommand::EmergencyStop);
+            cur.apply(RoasterCommand::EmergencyStop);
+        }
+        Some(CycleAction::Next) => cycle.press_enter(),
+        None => cycle.step(time.delta_secs().min(0.1) * TIME_SCALE),
     }
     sent.extend(cycle.sync(&cur));
     for cmd in sent {
@@ -741,119 +764,17 @@ fn drive_cycle(
     }
 }
 
-// ----------------------------------------------------------- readout UI
+// ------------------------------------------------------------ UI helpers
 
-#[derive(Component)]
-struct ReadoutText;
-#[derive(Component)]
-struct Swatch;
-#[derive(Component)]
-struct CycleHelp;
-
-/// Fira Mono Medium (SIL OFL, licence beside it). Bevy's built-in default font
-/// is a subset of it without the degree sign, so the readout embeds the full one.
-const READOUT_FONT: &[u8] = include_bytes!("../../assets/fonts/FiraMono-Medium.ttf");
-
-fn spawn_ui(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
-    let readout_font = fonts.add(Font::try_from_bytes(READOUT_FONT.to_vec()).expect("valid font"));
-    let font = |size| TextFont {
-        font_size: size,
-        ..default()
-    };
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(8.0),
-                right: Val::Px(8.0),
-                padding: UiRect::all(Val::Px(10.0)),
-                column_gap: Val::Px(10.0),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.65)),
-            Pickable::IGNORE,
-        ))
-        .with_children(|p| {
-            p.spawn((
-                ReadoutText,
-                Text::new(""),
-                TextFont {
-                    font: readout_font,
-                    font_size: 20.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(0.6, 1.0, 0.7)),
-                Pickable::IGNORE,
-            ));
-            p.spawn((
-                Swatch,
-                Node {
-                    width: Val::Px(22.0),
-                    height: Val::Px(22.0),
-                    ..default()
-                },
-                BackgroundColor(Color::WHITE),
-                Pickable::IGNORE,
-            ));
-        });
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(8.0),
-            left: Val::Px(8.0),
-            padding: UiRect::all(Val::Px(6.0)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
-        Pickable::IGNORE,
-        children![(
-            CycleHelp,
-            Text::new(""),
-            font(15.0),
-            TextColor(Color::WHITE),
-            Pickable::IGNORE,
-        )],
-    ));
-}
-
+/// `mm:ss` of a simulated number of seconds.
 pub fn format_clock(sim_secs: f32) -> String {
     let s = sim_secs.max(0.0) as u32;
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
-fn update_ui(
-    cycle: Res<RoastCycle>,
-    mut text: Query<&mut Text, (With<ReadoutText>, Without<CycleHelp>)>,
-    mut help: Query<&mut Text, (With<CycleHelp>, Without<ReadoutText>)>,
-    mut swatch: Query<&mut BackgroundColor, With<Swatch>>,
-) {
-    let crack = if first_crack(cycle.phase, cycle.elapsed) {
-        "*** FIRST CRACK ***"
-    } else {
-        ""
-    };
-    for mut t in &mut text {
-        t.0 = format!(
-            "ROAST CYCLE\nPhase   {}\nTimer   {}\nBean T  {:>3.0} °C\n{crack}",
-            cycle.phase.name(),
-            format_clock(cycle.roast_clock()),
-            cycle.temperature(),
-        );
-    }
-    let [r, g, b] = roast_color(swatch_s(cycle.phase, cycle.elapsed));
-    for mut c in &mut swatch {
-        c.0 = Color::srgb(r, g, b);
-    }
-    let enter = match cycle.phase {
-        RoastPhase::Idle => "start",
-        RoastPhase::Done => "reset",
-        _ => "skip phase",
-    };
-    for mut t in &mut help {
-        t.0 = format!(
-            "Roast cycle: Enter {enter}   Esc abort (emergency stop)   demo speed x{TIME_SCALE:.0}"
-        );
-    }
+/// Colour of the roasting beans for the current state (the control screen's swatch).
+pub fn bean_swatch(phase: RoastPhase, elapsed: f32) -> [f32; 3] {
+    roast_color(swatch_s(phase, elapsed))
 }
 
 /// `COFFEEVISUAL_RECORD=<dir>`: runs one full cycle at a fixed 15 frames per
@@ -1088,10 +1009,11 @@ impl Plugin for CyclePlugin {
             .add_systems(Update, bench.after(drive_cycle).before(animate_beans));
         }
         app.init_resource::<RoastCycle>()
-            .add_systems(Startup, (spawn_beans, spawn_ui))
+            .add_message::<CycleAction>()
+            .add_systems(Startup, spawn_beans)
             .add_systems(
                 Update,
-                (drive_cycle, animate_beans.after(drive_rotors), update_ui).chain(),
+                (cycle_keys, drive_cycle, animate_beans.after(drive_rotors)).chain(),
             );
     }
 }
@@ -1099,14 +1021,6 @@ impl Plugin for CyclePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn readout_font_has_degree_sign() {
-        assert!(Font::try_from_bytes(READOUT_FONT.to_vec()).is_ok());
-        let face = ttf_parser::Face::parse(READOUT_FONT, 0).expect("font parses");
-        assert!(face.glyph_index('°').is_some(), "no glyph for U+00B0");
-        assert!(face.glyph_index('C').is_some());
-    }
 
     fn run_to_end(c: &mut RoastCycle) -> Vec<RoastPhase> {
         let mut seen = vec![c.phase];

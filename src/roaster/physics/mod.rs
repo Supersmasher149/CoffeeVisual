@@ -28,7 +28,8 @@ mod engine;
 use super::HopperGate;
 use super::controls::{AgitatorAngle, RoasterCommand};
 use super::cycle::{
-    Bean, DOOR_POS, RoastCycle, RoastPhase, TIME_SCALE, animate_beans, hash01, parse_bean_count,
+    Bean, CycleAction, DOOR_POS, RoastCycle, RoastPhase, TIME_SCALE, animate_beans, hash01,
+    parse_bean_count,
 };
 use bevy::prelude::*;
 use driver::{Driver, Tick};
@@ -210,12 +211,12 @@ fn init_custom(beans: Query<&Bean>, mut cp: ResMut<CustomPhysics>) {
 }
 
 fn watch_resets(
-    keys: Res<ButtonInput<KeyCode>>,
+    mut actions: MessageReader<CycleAction>,
     mut commands: MessageReader<RoasterCommand>,
     cycle: Res<RoastCycle>,
     mut cp: ResMut<CustomPhysics>,
 ) {
-    if keys.just_pressed(KeyCode::Escape) {
+    if actions.read().any(|a| *a == CycleAction::Abort) {
         cp.pending_reset = true;
     }
     for c in commands.read() {

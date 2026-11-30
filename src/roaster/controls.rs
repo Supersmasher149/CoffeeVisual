@@ -1,6 +1,6 @@
 //! Working controls for the roaster: one state resource, a command message
 //! that changes it, eased animation of every moving part, mouse picking,
-//! keyboard shortcuts, lit console buttons and an on-screen help line.
+//! keyboard shortcuts and lit console buttons.
 //!
 //! The roast-cycle simulation should *send* [`RoasterCommand`]s and *read*
 //! [`RoasterControls`]; it should never move the parts itself.
@@ -178,9 +178,6 @@ struct HighlightCache(HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial
 #[derive(Resource, Default)]
 struct DragGuard(f32);
 
-#[derive(Component)]
-struct HelpText;
-
 pub struct ControlsPlugin;
 
 impl Plugin for ControlsPlugin {
@@ -193,7 +190,6 @@ impl Plugin for ControlsPlugin {
             .init_resource::<HighlightCache>()
             .init_resource::<DragGuard>()
             .add_message::<RoasterCommand>()
-            .add_systems(Startup, spawn_help)
             .add_systems(PostStartup, setup_controls)
             .add_systems(
                 Update,
@@ -201,13 +197,7 @@ impl Plugin for ControlsPlugin {
                     track_drag,
                     keyboard,
                     apply_commands,
-                    (
-                        drive_joints,
-                        drive_rotors,
-                        light_lamps,
-                        animate_press,
-                        update_help,
-                    ),
+                    (drive_joints, drive_rotors, light_lamps, animate_press),
                 )
                     .chain(),
             );
@@ -334,55 +324,21 @@ fn press_curve(t: f32) -> f32 {
     (std::f32::consts::PI * (t / PRESS_TIME).clamp(0.0, 1.0)).sin()
 }
 
-fn spawn_help(mut commands: Commands) {
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(8.0),
-            left: Val::Px(8.0),
-            padding: UiRect::all(Val::Px(6.0)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
-        Pickable::IGNORE,
-        children![(
-            HelpText,
-            Text::new(""),
-            TextFont {
-                font_size: 15.0,
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Pickable::IGNORE,
-        )],
-    ));
-}
-
-fn update_help(c: Res<RoasterControls>, mut q: Query<&mut Text, With<HelpText>>) {
-    let f = |on: bool, a: &'static str, b: &'static str| if on { a } else { b };
-    for mut t in &mut q {
-        t.0 = format!(
-            "Click parts or console buttons, or press:\n\
-             1 hopper gate [{}]   2 discharge [{}]   3 trier [{}]\n\
-             4 drum [{}]   5 agitator [{}]\n\
-             Space emergency stop   Backspace reset\n\
-             Drag orbit, scroll zoom, F/B/L/R/T views",
-            f(c.hopper_gate_open, "open", "shut"),
-            f(c.discharge_gate_open, "open", "shut"),
-            f(c.trier_out, "out", "in"),
-            f(c.drum_running, "on", "off"),
-            f(c.agitator_running, "on", "off"),
-        );
-    }
-}
-
+#[allow(clippy::type_complexity)]
 /// Click handler: sends `cmd` (and pushes `press` in) unless the mouse was dragged.
 fn on_click(
     cmd: RoasterCommand,
     press: Option<Entity>,
-) -> impl FnMut(On<Pointer<Click>>, Res<DragGuard>, MessageWriter<RoasterCommand>, Commands) {
-    move |click, guard, mut out, mut commands| {
-        if click.button != PointerButton::Primary || guard.0 > DRAG_LIMIT {
+) -> impl FnMut(
+    On<Pointer<Click>>,
+    Res<DragGuard>,
+    Res<crate::ui::UiPointer>,
+    MessageWriter<RoasterCommand>,
+    Commands,
+) {
+    move |click, guard, ui, mut out, mut commands| {
+        // A press that began on a panel or button is the UI's, not the machine's.
+        if click.button != PointerButton::Primary || guard.0 > DRAG_LIMIT || ui.press_on_ui {
             return;
         }
         out.write(cmd);

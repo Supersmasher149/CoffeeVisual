@@ -22,7 +22,7 @@ The first build compiles all of Bevy and takes several minutes. `Cargo.toml` set
 
 ## Architecture
 
-The app follows Bevy's ECS pattern. `src/main.rs` builds the `App` with `DefaultPlugins`, adds `RoasterPlugin` and `BagPlugin`, and itself spawns the coffee bean (a slowly spinning `Spin` entity, scaled to a real ~11 mm bean and resting on the floor beside the bag).
+The app follows Bevy's ECS pattern. `src/main.rs` builds the `App` with `DefaultPlugins`, adds `RoasterPlugin`, `BagPlugin` and `UiPlugin`, and itself spawns the coffee bean (a slowly spinning `Spin` entity, scaled to a real ~11 mm bean and resting on the floor beside the bag).
 
 - `src/bean.rs`: `coffee_bean_mesh`, the procedural bean mesh.
 - `src/bag.rs`: `BagPlugin` and `coffee_bag_mesh`, the stand-up pouch (rounded-rectangle cross-sections, crimped top seal, cream label band as vertex colours over a procedural kraft-paper texture), spawned beside the bean and gently swaying.
@@ -32,12 +32,14 @@ The app follows Bevy's ECS pattern. `src/main.rs` builds the `App` with `Default
   - `materials.rs`: the handful of shared materials, referred to by the `Mat` enum. Stainless (`Brushed`, `Steel`) uses a procedural brushed-grain metallic-roughness map; the black powder coat has a faint clearcoat. Do not enable `anisotropy_strength` on the roaster meshes: without an environment map it blows the steel out to pure white.
   - `textures.rs`: procedural, tileable, mipmapped textures generated at startup (brushed metal roughness, kraft paper). `build` makes the mip chain by hand.
   - `mod.rs`: `spawn_roaster` turns the specs into entities (`Name`, `ChildOf`). Moving parts are named pivot nodes tagged with marker components: `Agitator`, `Drum`, `HopperGate`, `DischargeGate`, `Trier`, `ConsoleButton(1..=3)`. To make a part movable, give its spec a pivot node and add its name to the match in `spawn_roaster`.
-  - `demo.rs` (`DemoPlugin`): the hand-written orbit camera (`OrbitCamera`) and the screenshot tour.
+  - `demo.rs` (`DemoPlugin`): the hand-written orbit camera (`OrbitCamera`) and the screenshot tour. `CameraView` (message: Front, Back, Left, Right, ThreeQuarter, Bean) is what the F/B/L/R/T/G keys and the view buttons send.
   - `look.rs`: lighting and rendering look. A procedural studio cubemap (generated in code, no asset) feeds `GeneratedEnvironmentMapLight` on the camera so the metals reflect softboxes; key (shadowed, 4 cascades, 2048 map), fill and rim directional lights; a procedural concrete floor texture; linear distance fog to a horizon colour; camera with `Hdr`, AgX tonemapping, gentle `Bloom` and SMAA. Tune the environment's `intensity` against the directional lights.
-  - `controls.rs` (`ControlsPlugin`): `RoasterControls` (resource, the commanded state: hopper gate, discharge gate, trier, drum and agitator motors) and `RoasterCommand` (message that changes it: five toggles, `EmergencyStop`, `Reset`). This is the single control interface. Input, mouse picking and the cycle all send commands; systems ease the parts toward the commanded state. Nothing else should move parts directly. It also draws the help overlay and lit console buttons.
-  - `cycle.rs` (`CyclePlugin`): the `RoastPhase` state machine (Idle, Preheat, Charge, Roast, Drop, Cool, Done) in the `RoastCycle` resource. It drives the machine only by sending `RoasterCommand`s and reading `RoasterControls`. It also owns the beans (one shared mesh, a small material pool (`COLOR_STEPS` x `BEAN_VARIANTS`: each bean keeps a fixed brightness/roughness variant; roasted steps are glossier), the scripted kinematic paths used when physics is `off`), the temperature and timer readout, and the env switches below. Demo speed is `TIME_SCALE` = 12 simulated seconds per real second, and temperatures are for looks only.
+  - `controls.rs` (`ControlsPlugin`): `RoasterControls` (resource, the commanded state: hopper gate, discharge gate, trier, drum and agitator motors) and `RoasterCommand` (message that changes it: five toggles, `EmergencyStop`, `Reset`). This is the single control interface. Input, mouse picking and the cycle all send commands; systems ease the parts toward the commanded state. Nothing else should move parts directly. It also lights the console buttons.
+  - `cycle.rs` (`CyclePlugin`): the `RoastPhase` state machine (Idle, Preheat, Charge, Roast, Drop, Cool, Done) in the `RoastCycle` resource. It drives the machine only by sending `RoasterCommand`s and reading `RoasterControls`. `CycleAction` (message: `Next` = Enter, `Abort` = Esc) is how keys and the on-screen buttons drive it. It also owns the beans (one shared mesh, a small material pool (`COLOR_STEPS` x `BEAN_VARIANTS`: each bean keeps a fixed brightness/roughness variant; roasted steps are glossier), the scripted kinematic paths used when physics is `off`), the temperature curve and the env switches below. Demo speed is `TIME_SCALE` = 12 simulated seconds per real second, and temperatures are for looks only.
 
 Roaster part sizes are artistic estimates tuned to fit within the seller-reported envelope (X 1.0668, Y 1.9558, Z 1.9304 m for the roaster, cyclone excluded; the cyclone is checked against its own listing size). The tests enforce this, so re-run them after changing dimensions in `parts.rs`.
+
+- `src/ui/` (`UiPlugin`): the control screen, Bevy built-in UI only, one shared style. `style.rs` (palette, sizes, `panel`/`text`/`button`/`chip_button`/`key_chip` helpers, `ButtonState` lit/disabled look, the embedded Fira Mono as `UiFont`), `help.rs` (the `H  Help` hint, `HelpOpen`, centred help panel built from the `HELP` table), `progress.rs` (top-centre phase strip, timer, temperature, FIRST CRACK badge; redraws only when the shown values change), `controlbar.rs` (bottom-centre buttons; `BarAction::dispatch` maps each to the `CycleAction` / `RoasterCommand` / `CameraView` its key sends, so there is no duplicate logic), `mod.rs` (`UiSlots` containers, `UiPointer`). The top-right slot is reserved for a settings button and pop-up; `mod.rs` documents how to add one. `src/fps.rs` is the F3 counter in the same style. `UiPointer::over_ui` / `press_on_ui` keep clicks on panels from orbiting the camera or picking parts behind them.
 
 As the project grows, prefer new `Plugin`s over growing `main`.
 
@@ -56,6 +58,8 @@ As the project grows, prefer new `Plugin`s over growing `main`.
 ## Running it
 
 - Camera: left-drag orbits, scroll zooms, `F`/`B`/`L`/`R` snap to front/rear/left/right views, `T` is a three-quarter view, `G` flies in to the coffee bean.
+- Help: `H` (or the `H Help` hint, top left) opens a centred panel listing every key; `Esc` or a click outside closes it (`Esc` closes it *before* it can abort a roast).
+- Control screen: the strip along the top shows the roast phases, timer, bean temperature and a FIRST CRACK badge (Idle shows "Ready — press Enter or Start"); the bar along the bottom has buttons for every key below (Start/Next, Abort, the five toggles, E-STOP, Reset, and the six camera views). Toggles light up from the machine state; Abort is greyed out while Idle.
 - Parts: click a part or console button, or press `1` hopper gate, `2` discharge gate, `3` trier, `4` drum, `5` agitator. `Space` is an emergency stop (stops drum and agitator, closes both gates, leaves the trier) and `Backspace` resets to startup state (motors on, gates closed, trier in). A press-release with more than a few pixels of mouse travel counts as a drag, not a click.
 - FPS counter: `F3` toggles the bottom-right FPS and frame-time readout (on by default; green at 60+ fps, yellow 30-59, red below 30).
 - Roast cycle: `Enter` starts the cycle, skips to the next phase mid-cycle, or resets after Done; `Esc` aborts to Idle with an emergency stop. A full cycle takes about 77 s of real time (924 simulated seconds at 12x).
@@ -71,6 +75,7 @@ All are read at startup (`cycle.rs`, except `COFFEEVISUAL_SHOTS` in `demo.rs`).
 - `COFFEEVISUAL_PHYSICS=custom|off|engine`: bean model (see "Bean physics" below). Default (unset or unrecognised) is `custom`, simulated beans. `off` gives the old scripted beans exactly. `engine` needs `--features physics-engine`, otherwise it falls back to `custom` with a warning. Above 8,000 beans `custom` switches itself to `off` with a warning (the funnel cannot hold more).
 - `COFFEEVISUAL_RECORD=<dir>`: runs one full cycle at a fixed 15 fps of virtual time, saves every frame as `<dir>/fNNNNN.png`, then exits.
 - `COFFEEVISUAL_SHOTS=<dir>`: saves a screenshot of each standard view into `<dir>` and exits.
+- `COFFEEVISUAL_UI_STATE=idle|preheat|charge|roast|drop|cool|done` pins the roast cycle to that phase (`roast` is just past first crack) and `COFFEEVISUAL_UI_HELP=1` starts with the help panel open; both are for headless UI screenshots (for example `COFFEEVISUAL_UI_STATE=roast COFFEEVISUAL_SIZE=1920x1080 COFFEEVISUAL_SHOTS=<dir>`, then look at `default.png`).
 - `COFFEEVISUAL_RECORD_PHASE=drop|cool|charge`, `COFFEEVISUAL_RECORD_SECS=<n>`, `COFFEEVISUAL_RECORD_FPS=<n>` (with `COFFEEVISUAL_RECORD`): clip mode. Starts in that phase with a close-up of the cooling pan in a small window, records `n` seconds, exits.
 
 ## Look switches
@@ -121,6 +126,6 @@ Tests live in the modules next to the code (`cargo test`, or `cargo test roaster
 
 ## Gotchas
 
-- Bevy's default font has no degree sign, so the temperature readout embeds the full Fira Mono Medium (`assets/fonts/`, SIL OFL licence beside it, `include_bytes!` in `cycle.rs`). Other overlays still use the default font; use `READOUT_FONT` for any text that needs a degree sign.
+- Bevy's default font has no degree sign, so every UI text uses the embedded full Fira Mono Medium (`assets/fonts/`, SIL OFL licence beside it, `include_bytes!` in `ui/style.rs`, resource `UiFont`). It has no check mark glyph (`style.rs` has a test over the glyphs the panels use); build UI text with `style::text`.
 - The app cannot record its own screen without a focused window. For screenshots or clips, prefer `COFFEEVISUAL_RECORD` / `COFFEEVISUAL_SHOTS`: `herdr-desktop` can focus and capture the window, but its key presses do not reach the Bevy window.
 - Each git worktree builds its own ~5 GB `target/`. When disk is tight, set `CARGO_TARGET_DIR` to the main checkout's `target/` (for example `CARGO_TARGET_DIR=/Users/waltergibbons/CoffeeVisual/target`).

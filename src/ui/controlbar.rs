@@ -1,0 +1,340 @@
+//! The clickable control bar along the bottom centre: cycle buttons, the five
+//! machine toggles, E-STOP and Reset, and the camera views.
+//!
+//! Every button sends the same message its key sends ([`CycleAction`],
+//! [`RoasterCommand`], [`CameraView`]); there is no logic of its own beyond what
+//! lights up and what is greyed out.
+
+use super::style::*;
+use super::{UiPointer, UiSlots};
+use crate::roaster::{
+    CameraView, CycleAction, RoastCycle, RoastPhase, RoasterCommand, RoasterControls,
+};
+use bevy::prelude::*;
+
+/// What a bar button does.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarAction {
+    /// Enter: Start / Next phase / New roast.
+    Next,
+    /// Esc.
+    Abort,
+    Hopper,
+    Discharge,
+    Trier,
+    Drum,
+    Agitator,
+    EStop,
+    Reset,
+    View(CameraView),
+}
+
+/// The message a button sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dispatch {
+    Cycle(CycleAction),
+    Roaster(RoasterCommand),
+    View(CameraView),
+}
+
+impl BarAction {
+    pub const MACHINE: [BarAction; 5] = [
+        Self::Hopper,
+        Self::Discharge,
+        Self::Trier,
+        Self::Drum,
+        Self::Agitator,
+    ];
+
+    /// The same message the matching key sends.
+    pub fn dispatch(self) -> Dispatch {
+        use RoasterCommand::*;
+        match self {
+            Self::Next => Dispatch::Cycle(CycleAction::Next),
+            Self::Abort => Dispatch::Cycle(CycleAction::Abort),
+            Self::Hopper => Dispatch::Roaster(ToggleHopperGate),
+            Self::Discharge => Dispatch::Roaster(ToggleDischarge),
+            Self::Trier => Dispatch::Roaster(ToggleTrier),
+            Self::Drum => Dispatch::Roaster(ToggleDrum),
+            Self::Agitator => Dispatch::Roaster(ToggleAgitator),
+            Self::EStop => Dispatch::Roaster(EmergencyStop),
+            Self::Reset => Dispatch::Roaster(Reset),
+            Self::View(v) => Dispatch::View(v),
+        }
+    }
+
+    /// Key hint shown on the button.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Next => "Enter",
+            Self::Abort => "Esc",
+            Self::Hopper => "1",
+            Self::Discharge => "2",
+            Self::Trier => "3",
+            Self::Drum => "4",
+            Self::Agitator => "5",
+            Self::EStop => "Space",
+            Self::Reset => "Backspace",
+            Self::View(CameraView::Front) => "F",
+            Self::View(CameraView::Back) => "B",
+            Self::View(CameraView::Left) => "L",
+            Self::View(CameraView::Right) => "R",
+            Self::View(CameraView::ThreeQuarter) => "T",
+            Self::View(CameraView::Bean) => "G",
+        }
+    }
+
+    /// Button text (the Next button's changes with the phase, see [`next_label`]).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Next => "Start",
+            Self::Abort => "Abort",
+            Self::Hopper => "Hopper",
+            Self::Discharge => "Discharge",
+            Self::Trier => "Trier",
+            Self::Drum => "Drum",
+            Self::Agitator => "Agitator",
+            Self::EStop => "E-STOP",
+            Self::Reset => "Reset",
+            Self::View(CameraView::Front) => "Front",
+            Self::View(CameraView::Back) => "Back",
+            Self::View(CameraView::Left) => "Left",
+            Self::View(CameraView::Right) => "Right",
+            Self::View(CameraView::ThreeQuarter) => "3/4",
+            Self::View(CameraView::Bean) => "Bean",
+        }
+    }
+
+    /// Lit when the part it toggles is on (open, out or running).
+    pub fn lit(self, c: &RoasterControls) -> bool {
+        match self {
+            Self::Hopper => c.hopper_gate_open,
+            Self::Discharge => c.discharge_gate_open,
+            Self::Trier => c.trier_out,
+            Self::Drum => c.drum_running,
+            Self::Agitator => c.agitator_running,
+            _ => false,
+        }
+    }
+
+    /// Greyed out when it makes no sense in `phase`. Only Abort has a clear rule:
+    /// there is nothing to abort while idle. The machine toggles stay usable in
+    /// every phase because the cycle only touches a part when its wanted state
+    /// changes, so a manual toggle is never fought.
+    pub fn enabled(self, phase: RoastPhase) -> bool {
+        !matches!((self, phase), (Self::Abort, RoastPhase::Idle))
+    }
+}
+
+/// Text of the Next button: what Enter does in `phase`.
+pub fn next_label(phase: RoastPhase) -> &'static str {
+    match phase {
+        RoastPhase::Idle => "Start",
+        RoastPhase::Done => "New roast",
+        _ => "Next phase",
+    }
+}
+
+pub struct ControlBarPlugin;
+
+impl Plugin for ControlBarPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, spawn_bar.after(super::spawn_root))
+            .add_systems(Update, (update_states, clicks).chain());
+    }
+}
+
+fn spawn_bar(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
+    let font = &*font;
+    let bar = commands
+        .spawn((
+            panel(Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(GAP),
+                ..default()
+            }),
+            ChildOf(slots.bottom_centre),
+        ))
+        .id();
+    let row = |commands: &mut Commands| {
+        commands
+            .spawn((
+                Node {
+                    column_gap: Val::Px(6.0),
+                    align_items: AlignItems::Stretch,
+                    ..default()
+                },
+                Pickable::IGNORE,
+                ChildOf(bar),
+            ))
+            .id()
+    };
+    let main = row(&mut commands);
+    let put = |commands: &mut Commands, parent: Entity, action: BarAction| {
+        let kind = match action {
+            BarAction::Next => ButtonKind::Primary,
+            BarAction::EStop => ButtonKind::Danger,
+            _ => ButtonKind::Normal,
+        };
+        commands.spawn((
+            action,
+            button(font, kind, action.label(), action.key()),
+            ChildOf(parent),
+        ));
+    };
+    put(&mut commands, main, BarAction::Next);
+    put(&mut commands, main, BarAction::Abort);
+    commands.spawn((separator(), ChildOf(main)));
+    for a in BarAction::MACHINE {
+        put(&mut commands, main, a);
+    }
+    commands.spawn((separator(), ChildOf(main)));
+    put(&mut commands, main, BarAction::EStop);
+    put(&mut commands, main, BarAction::Reset);
+
+    let views = row(&mut commands);
+    commands.entity(views).insert(Node {
+        column_gap: Val::Px(5.0),
+        align_items: AlignItems::Center,
+        ..default()
+    });
+    commands.spawn((text(font, FONT_SMALL, TEXT_DIM, "VIEW"), ChildOf(views)));
+    for v in CameraView::ALL {
+        let action = BarAction::View(v);
+        // Camera buttons are small: one line, the key beside the name.
+        commands.spawn((
+            action,
+            chip_button(font, action.label(), action.key()),
+            ChildOf(views),
+        ));
+    }
+}
+
+/// Lights toggles from the machine state, greys out Abort, relabels Next. Writes
+/// only when something differs, so the styling system sees real changes only.
+fn update_states(
+    controls: Res<RoasterControls>,
+    cycle: Res<RoastCycle>,
+    mut last_phase: Local<Option<RoastPhase>>,
+    mut buttons: Query<(&BarAction, &mut ButtonState, &Children)>,
+    mut labels: Query<&mut Text, With<ButtonLabel>>,
+) {
+    let phase_changed = *last_phase != Some(cycle.phase);
+    if !controls.is_changed() && !phase_changed {
+        return;
+    }
+    *last_phase = Some(cycle.phase);
+    for (action, mut state, children) in &mut buttons {
+        let want = ButtonState {
+            lit: action.lit(&controls),
+            enabled: action.enabled(cycle.phase),
+        };
+        if *state != want {
+            *state = want;
+        }
+        if phase_changed && *action == BarAction::Next {
+            for child in children.iter() {
+                if let Ok(mut t) = labels.get_mut(child) {
+                    t.0 = next_label(cycle.phase).to_owned();
+                }
+            }
+        }
+    }
+}
+
+/// A press on an enabled button sends its message.
+fn clicks(
+    buttons: Query<(&BarAction, &ButtonState, &Interaction), Changed<Interaction>>,
+    mut ui: ResMut<UiPointer>,
+    mut cycle: MessageWriter<CycleAction>,
+    mut roaster: MessageWriter<RoasterCommand>,
+    mut views: MessageWriter<CameraView>,
+) {
+    for (action, state, interaction) in &buttons {
+        if *interaction != Interaction::Pressed || !state.enabled {
+            continue;
+        }
+        ui.press_on_ui = true;
+        match action.dispatch() {
+            Dispatch::Cycle(a) => drop(cycle.write(a)),
+            Dispatch::Roaster(c) => drop(roaster.write(c)),
+            Dispatch::View(v) => drop(views.write(v)),
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use RoasterCommand::*;
+
+    #[test]
+    fn buttons_send_what_the_keys_send() {
+        let expect = [
+            (BarAction::Next, Dispatch::Cycle(CycleAction::Next)),
+            (BarAction::Abort, Dispatch::Cycle(CycleAction::Abort)),
+            (BarAction::Hopper, Dispatch::Roaster(ToggleHopperGate)),
+            (BarAction::Discharge, Dispatch::Roaster(ToggleDischarge)),
+            (BarAction::Trier, Dispatch::Roaster(ToggleTrier)),
+            (BarAction::Drum, Dispatch::Roaster(ToggleDrum)),
+            (BarAction::Agitator, Dispatch::Roaster(ToggleAgitator)),
+            (BarAction::EStop, Dispatch::Roaster(EmergencyStop)),
+            (BarAction::Reset, Dispatch::Roaster(Reset)),
+        ];
+        for (a, d) in expect {
+            assert_eq!(a.dispatch(), d, "{a:?}");
+        }
+        for v in CameraView::ALL {
+            assert_eq!(BarAction::View(v).dispatch(), Dispatch::View(v));
+        }
+    }
+
+    #[test]
+    fn key_hints_match_the_bindings() {
+        // Machine keys 1..=5 in order, as the keyboard handler maps them.
+        let digits: Vec<_> = BarAction::MACHINE.iter().map(|a| a.key()).collect();
+        assert_eq!(digits, ["1", "2", "3", "4", "5"]);
+        for v in CameraView::ALL {
+            let letter = format!("{:?}", v.key()).replace("Key", "");
+            assert_eq!(BarAction::View(v).key(), letter, "{v:?}");
+        }
+    }
+
+    #[test]
+    fn toggles_light_from_the_controls() {
+        let mut c = RoasterControls::default();
+        assert!(BarAction::Drum.lit(&c) && BarAction::Agitator.lit(&c));
+        assert!(!BarAction::Hopper.lit(&c) && !BarAction::Discharge.lit(&c));
+        c.apply(ToggleHopperGate);
+        c.apply(ToggleTrier);
+        assert!(BarAction::Hopper.lit(&c) && BarAction::Trier.lit(&c));
+        c.apply(EmergencyStop);
+        assert!(!BarAction::Hopper.lit(&c) && !BarAction::Drum.lit(&c));
+        assert!(BarAction::Trier.lit(&c), "e-stop leaves the trier");
+        assert!(!BarAction::EStop.lit(&c) && !BarAction::Next.lit(&c));
+    }
+
+    #[test]
+    fn only_abort_is_disabled_and_only_when_idle() {
+        use RoastPhase::*;
+        for phase in [Idle, Preheat, Charge, Roast, Drop, Cool, Done] {
+            for a in [
+                BarAction::Next,
+                BarAction::EStop,
+                BarAction::Reset,
+                BarAction::Drum,
+            ] {
+                assert!(a.enabled(phase));
+            }
+            assert_eq!(BarAction::Abort.enabled(phase), phase != Idle);
+        }
+    }
+
+    #[test]
+    fn next_label_follows_the_phase() {
+        assert_eq!(next_label(RoastPhase::Idle), "Start");
+        assert_eq!(next_label(RoastPhase::Roast), "Next phase");
+        assert_eq!(next_label(RoastPhase::Done), "New roast");
+    }
+}

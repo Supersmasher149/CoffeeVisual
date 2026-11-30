@@ -87,6 +87,7 @@ pub struct DemoPlugin;
 impl Plugin for DemoPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(look::LookSettings::from_env())
+            .add_message::<CameraView>()
             .add_systems(
                 Startup,
                 ((look::spawn_stage, spawn_camera).chain(), setup_shots),
@@ -102,6 +103,54 @@ impl Plugin for DemoPlugin {
             app.insert_resource(HeadlessTarget(handle));
         }
     }
+}
+
+/// A camera shortcut: what the `F`/`B`/`L`/`R`/`T`/`G` keys and the on-screen
+/// view buttons ask for. Send as a message.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraView {
+    Front,
+    Back,
+    Left,
+    Right,
+    ThreeQuarter,
+    /// Fly in to the coffee bean.
+    Bean,
+}
+
+impl CameraView {
+    /// The key that selects this view.
+    pub fn key(self) -> KeyCode {
+        match self {
+            Self::Front => KeyCode::KeyF,
+            Self::Back => KeyCode::KeyB,
+            Self::Left => KeyCode::KeyL,
+            Self::Right => KeyCode::KeyR,
+            Self::ThreeQuarter => KeyCode::KeyT,
+            Self::Bean => KeyCode::KeyG,
+        }
+    }
+
+    /// Orbit yaw of a roaster view; `None` for the bean close-up.
+    fn yaw(self) -> Option<f32> {
+        match self {
+            Self::Front => Some(0.0),
+            Self::Back => Some(PI),
+            Self::Left => Some(-FRAC_PI_2),
+            Self::Right => Some(FRAC_PI_2),
+            Self::ThreeQuarter => Some(0.6),
+            Self::Bean => None,
+        }
+    }
+
+    pub const ALL: [CameraView; 6] = [
+        Self::Front,
+        Self::Back,
+        Self::Left,
+        Self::Right,
+        Self::ThreeQuarter,
+        Self::Bean,
+    ];
 }
 
 /// Orbit camera state. `yaw` 0 looks at the roaster's front from +Z.
@@ -180,10 +229,20 @@ fn orbit_input(
     keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
+    ui: Res<crate::ui::UiPointer>,
+    mut requests: MessageReader<CameraView>,
     mut cams: Query<&mut OrbitCamera>,
 ) {
+    let mut views: Vec<CameraView> = requests.read().copied().collect();
+    views.extend(
+        CameraView::ALL
+            .into_iter()
+            .filter(|v| keys.just_pressed(v.key())),
+    );
     for mut c in &mut cams {
-        if buttons.pressed(MouseButton::Left) {
+        // A drag that started on a panel or button must not orbit, nor must
+        // scrolling over one zoom.
+        if buttons.pressed(MouseButton::Left) && !ui.press_on_ui {
             c.target_yaw -= motion.delta.x * 0.006;
             c.target_pitch = (c.target_pitch + motion.delta.y * 0.006).clamp(-0.1, 1.45);
             // Dragging should feel immediate.
@@ -194,29 +253,24 @@ fn orbit_input(
             MouseScrollUnit::Line => scroll.delta.y,
             MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
         };
-        if lines != 0.0 {
+        if lines != 0.0 && !ui.over_ui {
             c.target_radius = (c.target_radius * (1.0 - lines * 0.08)).clamp(MIN_RADIUS, 16.0);
         }
-        if keys.just_pressed(KeyCode::KeyG) {
-            // Fly in close to the real-size bean.
-            c.target_focus = crate::BEAN_POSITION;
-            c.target_radius = BEAN_VIEW_RADIUS;
-            c.target_pitch = 0.35;
-        }
-        let snap = [
-            (KeyCode::KeyF, 0.0),
-            (KeyCode::KeyB, PI),
-            (KeyCode::KeyL, -FRAC_PI_2),
-            (KeyCode::KeyR, FRAC_PI_2),
-            (KeyCode::KeyT, 0.6),
-        ];
-        for (key, yaw) in snap {
-            if keys.just_pressed(key) {
-                // Take the short way round from wherever the camera is.
-                c.target_yaw = c.yaw + wrap_angle(yaw - c.yaw);
-                c.target_pitch = 0.2;
-                c.target_focus = FOCUS;
-                c.target_radius = c.target_radius.max(1.2);
+        for &view in &views {
+            match view.yaw() {
+                None => {
+                    // Fly in close to the real-size bean.
+                    c.target_focus = crate::BEAN_POSITION;
+                    c.target_radius = BEAN_VIEW_RADIUS;
+                    c.target_pitch = 0.35;
+                }
+                Some(yaw) => {
+                    // Take the short way round from wherever the camera is.
+                    c.target_yaw = c.yaw + wrap_angle(yaw - c.yaw);
+                    c.target_pitch = 0.2;
+                    c.target_focus = FOCUS;
+                    c.target_radius = c.target_radius.max(1.2);
+                }
             }
         }
     }

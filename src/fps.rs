@@ -1,5 +1,6 @@
-//! On-screen FPS counter (bottom-right, toggled with F3).
+//! On-screen FPS counter (bottom-right, toggled with F3), in the shared UI style.
 
+use crate::ui::style::*;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 
@@ -42,28 +43,18 @@ pub fn fps_color(fps: f64) -> Color {
     }
 }
 
-fn spawn_fps(mut commands: Commands) {
+fn spawn_fps(mut commands: Commands, font: Res<UiFont>) {
     commands.spawn((
         FpsRoot,
-        Node {
+        panel(Node {
             position_type: PositionType::Absolute,
-            bottom: Val::Px(8.0),
-            right: Val::Px(8.0),
-            padding: UiRect::all(Val::Px(6.0)),
+            bottom: Val::Px(MARGIN),
+            right: Val::Px(MARGIN),
+            padding: UiRect::axes(Val::Px(PAD), Val::Px(6.0)),
             ..default()
-        },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+        }),
         Pickable::IGNORE,
-        children![(
-            FpsText,
-            Text::new("FPS --"),
-            TextFont {
-                font_size: 15.0,
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Pickable::IGNORE,
-        )],
+        children![(FpsText, text(&font, FONT_BODY, TEXT, "FPS --"))],
     ));
 }
 

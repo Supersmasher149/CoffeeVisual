@@ -9,7 +9,9 @@
 mod controls;
 mod cycle;
 mod demo;
-pub use demo::headless;
+pub use controls::{RoasterCommand, RoasterControls};
+pub use cycle::{CycleAction, RoastCycle, RoastPhase, bean_swatch, first_crack, format_clock};
+pub use demo::{CameraView, headless};
 mod look;
 mod materials;
 mod mesh;

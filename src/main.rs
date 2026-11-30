@@ -4,6 +4,7 @@ mod bag;
 mod bean;
 mod fps;
 mod roaster;
+mod ui;
 
 fn main() {
     let mut app = App::new();
@@ -34,7 +35,7 @@ fn main() {
     }
     app.add_plugins(roaster::RoasterPlugin)
         .add_plugins(bag::BagPlugin)
-        .add_plugins(fps::FpsPlugin)
+        .add_plugins(ui::UiPlugin)
         .add_systems(Startup, setup)
         .add_systems(Update, rotate)
         .run();
