@@ -25,6 +25,8 @@ mod parts;
 mod physics;
 mod settings;
 mod shared;
+#[cfg(test)]
+mod smoke;
 pub(crate) mod textures;
 
 use bevy::prelude::*;
@@ -32,13 +34,18 @@ use materials::build_materials;
 use parts::build_parts;
 
 /// Spawns the roaster plus a demo floor, lighting and orbit camera.
-pub struct RoasterPlugin;
+pub struct RoasterPlugin {
+    /// Render the main camera into an off-screen image instead of a window.
+    pub headless: bool,
+}
 
 impl Plugin for RoasterPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             bean_material::BeanMaterialPlugin,
-            demo::DemoPlugin,
+            demo::DemoPlugin {
+                headless: self.headless,
+            },
             controls::ControlsPlugin,
             physics::PhysicsPlugin,
             cycle::CyclePlugin,

@@ -132,3 +132,70 @@ pub fn kraft_paper(n: usize) -> Image {
         [0.72 * k, 0.52 * k, 0.32 * k, 1.0]
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (name, generator, size, format) for every generated texture.
+    fn all() -> Vec<(&'static str, Image, u32, TextureFormat)> {
+        vec![
+            (
+                "brushed",
+                brushed_metal_roughness(256),
+                256,
+                TextureFormat::Rgba8Unorm,
+            ),
+            (
+                "brushed small",
+                brushed_metal_roughness(64),
+                64,
+                TextureFormat::Rgba8Unorm,
+            ),
+            (
+                "kraft",
+                kraft_paper(256),
+                256,
+                TextureFormat::Rgba8UnormSrgb,
+            ),
+        ]
+    }
+
+    #[test]
+    fn size_format_and_mips() {
+        for (name, img, n, format) in all() {
+            assert_eq!(img.texture_descriptor.size.width, n, "{name} width");
+            assert_eq!(img.texture_descriptor.size.height, n, "{name} height");
+            assert_eq!(img.texture_descriptor.format, format, "{name} format");
+            let mips = n.ilog2() + 1;
+            assert_eq!(img.texture_descriptor.mip_level_count, mips, "{name} mips");
+            // The data holds the whole chain: n*n + (n/2)^2 + ... + 1, four bytes each.
+            let texels: u32 = (0..mips).map(|l| (n >> l) * (n >> l)).sum();
+            assert_eq!(
+                img.data.as_ref().expect("has data").len() as u32,
+                texels * 4,
+                "{name} data length"
+            );
+        }
+    }
+
+    #[test]
+    fn not_a_single_colour() {
+        for (name, img, _, _) in all() {
+            let data = img.data.as_ref().unwrap();
+            let first = &data[..4];
+            assert!(
+                data.chunks_exact(4).any(|px| px != first),
+                "{name} is all one colour"
+            );
+        }
+    }
+
+    #[test]
+    fn generation_is_deterministic() {
+        let again = all();
+        for ((name, a, ..), (_, b, ..)) in all().into_iter().zip(again) {
+            assert_eq!(a.data, b.data, "{name} differs between runs");
+        }
+    }
+}
