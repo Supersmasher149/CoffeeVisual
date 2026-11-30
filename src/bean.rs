@@ -5,6 +5,7 @@
 //! darkened via vertex colours, which `StandardMaterial` multiplies into its
 //! base colour.
 
+use crate::util::smoothstep;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -15,11 +16,6 @@ const WIDTH: f32 = 0.68; // half-extent along Z
 const THICKNESS: f32 = 0.46; // half-extent along Y
 const CREASE_DEPTH: f32 = 0.22;
 const CREASE_WIDTH: f32 = 0.07;
-
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
 
 /// Returns (position, crease amount 0..1) for a point on the unit sphere
 /// parametrised by `phi` (0..PI, pole to pole along X) and `lambda` (0..TAU).

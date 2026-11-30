@@ -1,6 +1,6 @@
 //! Real physics for the roast beans, selected by
 //! `COFFEEVISUAL_PHYSICS=off|custom` (default `custom`; `off` keeps the
-//! scripted beans of `cycle.rs`, unchanged).
+//! scripted beans of `cycle/script.rs`, unchanged).
 //!
 //! With physics on, the beans are simulated everywhere they are visible: the
 //! settled pile in the hopper, the hopper draining through the gate
@@ -20,81 +20,19 @@ mod hopper;
 mod pan;
 mod sim;
 
-use super::HopperGate;
-use super::controls::{AgitatorAngle, RoasterCommand};
-use super::cycle::apply_settings;
-use super::cycle::{
-    Bean, CycleAction, DOOR_POS, RespawnBeans, RoastCycle, RoastPhase, TIME_SCALE, animate_beans,
-    hash01, parse_bean_count,
-};
+use super::controls::{AgitatorAngle, HopperGate, RoasterCommand};
+use super::cycle::{Bean, CycleAction, RespawnBeans, RoastCycle, animate_beans, apply_settings};
 use super::settings::{BeanSettling, Settings};
+use super::shared::{
+    DOOR_POS, PHYSICS_MAX_BEANS, PhysicsMode, RoastPhase, TIME_SCALE, add_physics_time, hash01,
+    parse_bean_count,
+};
 use bevy::prelude::*;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 use driver::{Driver, Tick};
 use geometry::PAN_CENTRE_Z;
 use sim::Report;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-/// Above this many beans the physics is switched off (the funnel cannot hold
-/// more, and the cost grows past a smooth frame rate); the scripted beans
-/// take over.
-pub const PHYSICS_MAX_BEANS: usize = 8_000;
-
-/// Which bean model is active.
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum PhysicsMode {
-    Off,
-    #[default]
-    Custom,
-}
-
-impl PhysicsMode {
-    /// `None` (unset) and anything unrecognised give the default, `Custom`.
-    pub fn parse(raw: Option<&str>) -> Self {
-        match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-            Some("off") => Self::Off,
-            Some("engine") => {
-                eprintln!("COFFEEVISUAL_PHYSICS=engine is no longer supported; using custom");
-                Self::Custom
-            }
-            Some("custom") | None => Self::Custom,
-            Some(other) => {
-                eprintln!("COFFEEVISUAL_PHYSICS={other:?} not understood; using custom");
-                Self::Custom
-            }
-        }
-    }
-
-    pub fn from_env() -> Self {
-        Self::parse(std::env::var("COFFEEVISUAL_PHYSICS").ok().as_deref())
-    }
-
-    /// Whether the simulation (not the script) poses the beans in `phase`.
-    pub fn governs(self, phase: RoastPhase) -> bool {
-        match self {
-            Self::Off => false,
-            Self::Custom => phase != RoastPhase::Roast,
-        }
-    }
-}
-
-// ------------------------------------------------------------ statistics
-
-static PHYS_NANOS: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) fn add_physics_time(d: std::time::Duration) {
-    PHYS_NANOS.fetch_add(d.as_nanos() as u64, Ordering::Relaxed);
-}
-
-/// Total wall milliseconds spent in physics since the last reset.
-pub fn physics_ms() -> f64 {
-    PHYS_NANOS.load(Ordering::Relaxed) as f64 / 1e6
-}
-
-pub fn reset_physics_stats() {
-    PHYS_NANOS.store(0, Ordering::Relaxed);
-}
 
 /// One `PHYS_TICK` line (printed once a second in bench mode).
 pub(crate) fn format_report(t: f64, r: &Report) -> String {
@@ -441,28 +379,6 @@ mod tests {
             );
         }
         assert_eq!(app.world().resource::<RoastCycle>().phase, RoastPhase::Idle);
-    }
-
-    #[test]
-    fn mode_parsing() {
-        assert_eq!(PhysicsMode::parse(None), PhysicsMode::Custom);
-        assert_eq!(PhysicsMode::parse(Some("off")), PhysicsMode::Off);
-        assert_eq!(PhysicsMode::parse(Some(" OFF ")), PhysicsMode::Off);
-        assert_eq!(PhysicsMode::parse(Some("nonsense")), PhysicsMode::Custom);
-        assert_eq!(PhysicsMode::parse(Some(" Custom ")), PhysicsMode::Custom);
-        // The removed `engine` mode warns and falls back to custom.
-        assert_eq!(PhysicsMode::parse(Some("engine")), PhysicsMode::Custom);
-        assert_eq!(PhysicsMode::parse(Some(" Engine ")), PhysicsMode::Custom);
-    }
-
-    #[test]
-    fn custom_simulates_every_phase_but_roast() {
-        use RoastPhase::*;
-        for p in [Idle, Preheat, Charge, Drop, Cool, Done] {
-            assert!(PhysicsMode::Custom.governs(p), "{p:?}");
-            assert!(!PhysicsMode::Off.governs(p));
-        }
-        assert!(!PhysicsMode::Custom.governs(Roast));
     }
 
     #[test]

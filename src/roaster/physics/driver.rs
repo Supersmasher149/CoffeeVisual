@@ -10,7 +10,7 @@ use super::hopper::{AXIS_Z, HopperScene, HopperSim, pile_layout};
 use super::pan::{PanScene, PanSim};
 use super::sim::{INACTIVE, Report, Scene, pan_lattice};
 use super::{POUR_RATE, POUR_START, door_state, pour_clock_at};
-use crate::roaster::cycle::{RoastPhase, hash01};
+use crate::roaster::shared::{RoastPhase, hash01};
 use bevy::prelude::*;
 
 /// Gravity inside the hopper (m/s^2).
@@ -370,7 +370,8 @@ mod tests {
     use super::super::geometry::{HUB_R, WALL_R};
     use super::super::hopper::{EXIT_Y, WALL_CLEARANCE};
     use super::*;
-    use crate::roaster::cycle::{RoastCycle, TIME_SCALE, desired_controls};
+    use crate::roaster::cycle::{RoastCycle, desired_controls};
+    use crate::roaster::shared::TIME_SCALE;
 
     const DT: f32 = 1.0 / 64.0;
 

@@ -11,19 +11,20 @@ mod controls;
 mod cycle;
 mod demo;
 pub use controls::{RoasterCommand, RoasterControls};
-pub use cycle::{CycleAction, RoastCycle, RoastPhase, bean_swatch, first_crack, format_clock};
+pub use cycle::{CycleAction, RoastCycle, bean_swatch, first_crack, format_clock};
 pub use demo::{CameraView, headless};
-pub use physics::PhysicsMode;
 pub use settings::{
     BEAN_STEPS, BeanSettling, SPEED_STEPS, Settings, SettingsRequest, Step, can_step, speed_label,
     step_in, thousands,
 };
+pub use shared::{PhysicsMode, RoastPhase};
 mod look;
 mod materials;
 mod mesh;
 mod parts;
 mod physics;
 mod settings;
+mod shared;
 pub(crate) mod textures;
 
 use bevy::prelude::*;
@@ -46,25 +47,6 @@ impl Plugin for RoasterPlugin {
     }
 }
 
-/// Cooling-pan stirrer; spins about Y.
-#[derive(Component)]
-pub struct Agitator;
-/// Roasting drum (hidden inside the hood); spins about its Z axis.
-#[derive(Component)]
-pub struct Drum;
-/// Hopper sliding-gate lever pivot.
-#[derive(Component)]
-pub struct HopperGate;
-/// Discharge gate hinge pivot.
-#[derive(Component)]
-pub struct DischargeGate;
-/// Trier pivot at the front plate.
-#[derive(Component)]
-pub struct Trier;
-/// Console push button (1..=3) pivot: 1 drum, 2 agitator, 3 discharge.
-#[derive(Component)]
-pub struct ConsoleButton(pub u8);
-
 fn spawn_roaster(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -84,17 +66,6 @@ fn spawn_roaster(
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(mats[&spec.mat].clone()),
             ));
-        }
-        match spec.name.as_str() {
-            "Agitator" => drop(e.insert(Agitator)),
-            "Drum" => drop(e.insert(Drum)),
-            "HopperGate" => drop(e.insert(HopperGate)),
-            "DischargeGate" => drop(e.insert(DischargeGate)),
-            "Trier" => drop(e.insert(Trier)),
-            "Button1" => drop(e.insert(ConsoleButton(1))),
-            "Button2" => drop(e.insert(ConsoleButton(2))),
-            "Button3" => drop(e.insert(ConsoleButton(3))),
-            _ => {}
         }
         if let Some(parent) = spec.parent {
             e.insert(ChildOf(entities[parent]));
