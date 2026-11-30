@@ -82,7 +82,9 @@ pub(super) fn capture(commands: &mut Commands, target: Option<&HeadlessTarget>, 
     commands.spawn(shot).observe(save_to_disk(path));
 }
 
-pub struct DemoPlugin;
+pub struct DemoPlugin {
+    pub headless: bool,
+}
 
 impl Plugin for DemoPlugin {
     fn build(&self, app: &mut App) {
@@ -93,7 +95,7 @@ impl Plugin for DemoPlugin {
                 ((look::spawn_stage, spawn_camera).chain(), setup_shots),
             )
             .add_systems(Update, (orbit_input, orbit_apply, run_shots).chain());
-        if headless() {
+        if self.headless {
             // Created here, not in a Startup system, so every system can rely on it.
             let size = headless_size();
             let mut image =

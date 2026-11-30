@@ -140,6 +140,8 @@ Tests live in the modules next to the code (`cargo test`, or `cargo test roaster
 - Physics: hopper pile inside the funnel through Charge (300 and 3,000 beans), no leaks in Drop/Cool, mid-pour skip, interpolation between states, abort/reset back to the start, a second roast, grid pair search vs brute force.
 - Cycle: phase order and transitions, abort, the temperature curve, the cycle driving the machine only through commands, beans staying inside the pan and above the floor, the hopper pile staying inside the funnel (including while draining), and bean-count parsing.
 
+- Smoke tests (`roaster/smoke.rs`): build the real app as `main` does headless (`crate::headless_plugins()` + `crate::add_game(app, true)`) with `RenderPlugin` `WgpuSettings::backends = None`, so no GPU or display is needed and CI runs them: they check the roaster parts and markers, bean count, UI roots and the camera's image target, and run one full cycle at 48x (Idle to Done to Idle, beans back on the pile). Frames use `TimeUpdateStrategy::ManualDuration`. `smoke_with_gpu` is `#[ignore]`: run it locally with `cargo test smoke_with_gpu -- --ignored`. `textures.rs` and `materials.rs` have tests for texture size/format/mips/determinism and every `Mat` building. The new smoke tests add about 4 s.
+
 ## Gotchas
 
 - Worktrees that share one `CARGO_TARGET_DIR` also share the output file `debug/coffee_visual`: whichever worktree built last owns it, so a headless run can silently be another branch's code. After `cargo build`, copy the binary somewhere and run the copy (and check it, for example `grep -a -c "<a string only your build has>" copy`).

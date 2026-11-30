@@ -196,3 +196,55 @@ pub fn build_materials(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mat_builds_a_material() {
+        let (mut materials, mut images) = (
+            Assets::<StandardMaterial>::default(),
+            Assets::<Image>::default(),
+        );
+        let built = build_materials(&mut materials, &mut images);
+        assert_eq!(built.len(), Mat::ALL.len());
+        for m in Mat::ALL {
+            let handle = built
+                .get(&m)
+                .unwrap_or_else(|| panic!("no material for {m:?}"));
+            assert!(materials.get(handle).is_some(), "{m:?} not in the assets");
+        }
+        // The brushed map and the perforation texture were added.
+        assert_eq!(images.len(), 2);
+    }
+
+    #[test]
+    fn mat_all_lists_every_variant() {
+        // Exhaustive match: adding a variant breaks this until `ALL` is extended too.
+        for m in Mat::ALL {
+            match m {
+                Mat::Black
+                | Mat::BlackPanel
+                | Mat::Cyclone
+                | Mat::Brushed
+                | Mat::Steel
+                | Mat::Chrome
+                | Mat::Brass
+                | Mat::Glass
+                | Mat::Rubber
+                | Mat::Dark
+                | Mat::Screen
+                | Mat::Green
+                | Mat::Red
+                | Mat::Yellow
+                | Mat::Label
+                | Mat::PanFloor
+                | Mat::Guard => {}
+            }
+        }
+        let mut set: Vec<Mat> = Mat::ALL.to_vec();
+        set.dedup();
+        assert_eq!(set.len(), 17);
+    }
+}
