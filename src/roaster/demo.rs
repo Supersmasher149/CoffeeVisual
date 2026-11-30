@@ -5,9 +5,9 @@
 //! environment variable `COFFEEVISUAL_SHOTS=<dir>` makes the app save a
 //! screenshot of each standard view into `<dir>` and exit.
 
+use super::look;
 use bevy::camera::RenderTarget;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
-use bevy::light::{CascadeShadowConfigBuilder, GlobalAmbientLight};
 use bevy::prelude::*;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -86,14 +86,12 @@ pub struct DemoPlugin;
 
 impl Plugin for DemoPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.85, 0.9, 1.0),
-            brightness: 350.0,
-            ..default()
-        })
-        .insert_resource(ClearColor(Color::srgb(0.62, 0.68, 0.74)))
-        .add_systems(Startup, (spawn_stage, setup_shots))
-        .add_systems(Update, (orbit_input, orbit_apply, run_shots).chain());
+        app.insert_resource(look::LookSettings::from_env())
+            .add_systems(
+                Startup,
+                ((look::spawn_stage, spawn_camera).chain(), setup_shots),
+            )
+            .add_systems(Update, (orbit_input, orbit_apply, run_shots).chain());
         if headless() {
             // Created here, not in a Startup system, so every system can rely on it.
             let size = headless_size();
@@ -125,54 +123,14 @@ const MIN_RADIUS: f32 = 0.04;
 /// Orbit distance used by the `G` key to frame the bean.
 const BEAN_VIEW_RADIUS: f32 = 0.12;
 
-const FOCUS: Vec3 = Vec3::new(0.25, 0.95, 0.1);
+const FOCUS: Vec3 = look::FOCUS;
 
-fn spawn_stage(
+fn spawn_camera(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    settings: Res<look::LookSettings>,
+    env: Option<Res<look::StudioEnv>>,
     target: Option<Res<HeadlessTarget>>,
 ) {
-    commands.spawn((
-        Name::new("Floor"),
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(120.0, 120.0))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.42, 0.42, 0.4),
-            perceptual_roughness: 0.92,
-            ..default()
-        })),
-    ));
-    commands.spawn((
-        Name::new("KeyLight"),
-        DirectionalLight {
-            illuminance: 11_000.0,
-            shadows_enabled: true,
-            ..default()
-        },
-        CascadeShadowConfigBuilder {
-            maximum_distance: 18.0,
-            first_cascade_far_bound: 4.0,
-            ..default()
-        }
-        .build(),
-        Transform::from_xyz(3.5, 6.0, 5.0).looking_at(FOCUS, Vec3::Y),
-    ));
-    commands.spawn((
-        Name::new("FillLight"),
-        DirectionalLight {
-            illuminance: 3_500.0,
-            ..default()
-        },
-        Transform::from_xyz(-5.0, 3.0, -2.0).looking_at(FOCUS, Vec3::Y),
-    ));
-    commands.spawn((
-        Name::new("RearLight"),
-        DirectionalLight {
-            illuminance: 3_000.0,
-            ..default()
-        },
-        Transform::from_xyz(2.0, 4.0, -6.0).looking_at(FOCUS, Vec3::Y),
-    ));
     let (yaw, pitch, radius) = (0.55, 0.2, 5.8);
     let mut camera = commands.spawn((
         Name::new("OrbitCamera"),
@@ -194,6 +152,7 @@ fn spawn_stage(
             target_focus: FOCUS,
         },
     ));
+    look::camera_look(&mut camera, &settings, env.map(|e| e.0.clone()));
     // Headless: the only difference is the render target. Every other camera setting
     // (HDR, tonemapping, bloom, AA, AO, environment map...) goes on the entity above
     // and carries over unchanged. The UI renders onto the same camera.

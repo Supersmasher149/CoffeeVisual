@@ -32,7 +32,8 @@ The app follows Bevy's ECS pattern. `src/main.rs` builds the `App` with `Default
   - `materials.rs`: the handful of shared materials, referred to by the `Mat` enum. Stainless (`Brushed`, `Steel`) uses a procedural brushed-grain metallic-roughness map; the black powder coat has a faint clearcoat. Do not enable `anisotropy_strength` on the roaster meshes: without an environment map it blows the steel out to pure white.
   - `textures.rs`: procedural, tileable, mipmapped textures generated at startup (brushed metal roughness, kraft paper). `build` makes the mip chain by hand.
   - `mod.rs`: `spawn_roaster` turns the specs into entities (`Name`, `ChildOf`). Moving parts are named pivot nodes tagged with marker components: `Agitator`, `Drum`, `HopperGate`, `DischargeGate`, `Trier`, `ConsoleButton(1..=3)`. To make a part movable, give its spec a pivot node and add its name to the match in `spawn_roaster`.
-  - `demo.rs` (`DemoPlugin`): floor, lights and a hand-written orbit camera (`OrbitCamera`).
+  - `demo.rs` (`DemoPlugin`): the hand-written orbit camera (`OrbitCamera`) and the screenshot tour.
+  - `look.rs`: lighting and rendering look. A procedural studio cubemap (generated in code, no asset) feeds `GeneratedEnvironmentMapLight` on the camera so the metals reflect softboxes; key (shadowed, 4 cascades, 2048 map), fill and rim directional lights; a procedural concrete floor texture; linear distance fog to a horizon colour; camera with `Hdr`, AgX tonemapping, gentle `Bloom` and SMAA. Tune the environment's `intensity` against the directional lights.
   - `controls.rs` (`ControlsPlugin`): `RoasterControls` (resource, the commanded state: hopper gate, discharge gate, trier, drum and agitator motors) and `RoasterCommand` (message that changes it: five toggles, `EmergencyStop`, `Reset`). This is the single control interface. Input, mouse picking and the cycle all send commands; systems ease the parts toward the commanded state. Nothing else should move parts directly. It also draws the help overlay and lit console buttons.
   - `cycle.rs` (`CyclePlugin`): the `RoastPhase` state machine (Idle, Preheat, Charge, Roast, Drop, Cool, Done) in the `RoastCycle` resource. It drives the machine only by sending `RoasterCommand`s and reading `RoasterControls`. It also owns the beans (one shared mesh, a small material pool (`COLOR_STEPS` x `BEAN_VARIANTS`: each bean keeps a fixed brightness/roughness variant; roasted steps are glossier), the scripted kinematic paths used when physics is `off`), the temperature and timer readout, and the env switches below. Demo speed is `TIME_SCALE` = 12 simulated seconds per real second, and temperatures are for looks only.
 
@@ -71,6 +72,10 @@ All are read at startup (`cycle.rs`, except `COFFEEVISUAL_SHOTS` in `demo.rs`).
 - `COFFEEVISUAL_RECORD=<dir>`: runs one full cycle at a fixed 15 fps of virtual time, saves every frame as `<dir>/fNNNNN.png`, then exits.
 - `COFFEEVISUAL_SHOTS=<dir>`: saves a screenshot of each standard view into `<dir>` and exits.
 - `COFFEEVISUAL_RECORD_PHASE=drop|cool|charge`, `COFFEEVISUAL_RECORD_SECS=<n>`, `COFFEEVISUAL_RECORD_FPS=<n>` (with `COFFEEVISUAL_RECORD`): clip mode. Starts in that phase with a close-up of the cooling pan in a small window, records `n` seconds, exits.
+
+## Look switches
+
+Read at startup (`look.rs`): `COFFEEVISUAL_LOOK=old` restores the previous flat look (for before/after comparisons), `COFFEEVISUAL_AA=smaa|msaa|taa|off` (default `smaa`), `COFFEEVISUAL_SSAO=1` turns on screen-space AO (off by default: about 9 ms a frame under load; it forces MSAA off), `COFFEEVISUAL_BLOOM=0` turns bloom off. Benchmark on a quiet machine: other apps and the other worktree's runs skew fps a lot, so compare `old` and the new look in the same session.
 
 ## Bean physics
 
