@@ -2,11 +2,10 @@
 # Local secrets written by `elevenlabs onboard`
 /.env
 
-<<<<<<< HEAD
 # macOS Finder metadata
 .DS_Store
 
+# Perf test results (the baseline is committed)
 /bench-results/*
 !/bench-results/baseline.json
 __pycache__/
->>>>>>> e163e28 (Add scripts/bench.py headless perf test script, unit tests and docs)
