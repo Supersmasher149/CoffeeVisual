@@ -368,11 +368,18 @@ mod tests {
         gate: f32,
         agitator: f32,
         agitator_speed: f32,
+        /// Demo speed: simulated seconds per real second.
+        scale: f32,
     }
 
     impl Rig {
         fn new(n: usize) -> Self {
+            Self::at_speed(n, TIME_SCALE)
+        }
+
+        fn at_speed(n: usize, scale: f32) -> Self {
             Self {
+                scale,
                 d: driver(n),
                 cycle: RoastCycle::default(),
                 gate: 0.0,
@@ -383,7 +390,7 @@ mod tests {
 
         /// One fixed step; the cycle clock advances with it.
         fn step(&mut self) {
-            self.cycle.step(DT * TIME_SCALE);
+            self.cycle.step(DT * self.scale);
             let want = desired_controls(self.cycle.phase, self.cycle.elapsed);
             self.gate += (if want.hopper_gate_open { 1.0 } else { 0.0 } - self.gate) * 0.12;
             let target = if want.agitator_running { 0.9 } else { 0.0 };
@@ -801,5 +808,39 @@ mod tests {
             stuck * 50 <= total,
             "{stuck} of {total} wall beans did not move 2 cm in 5 s"
         );
+    }
+
+    /// Every pile the pop-up can ask for settles inside the funnel (the settling
+    /// itself is the same `Driver::new` the app runs, off the main thread).
+    #[test]
+    fn a_rebuilt_pile_is_inside_the_funnel_at_every_bean_step() {
+        for n in crate::roaster::BEAN_STEPS {
+            let d = driver(n);
+            assert_eq!(d.count(), n);
+            assert_pile_inside_funnel(&d, &format!("{n} beans"));
+            let shown = (0..n).filter(|&i| d.current(i).is_some()).count();
+            assert_eq!(shown, n, "every bean is on the pile");
+        }
+    }
+
+    /// The whole cycle plays through at every demo speed with the beans where they
+    /// belong: none lost, none through the floor or wall, all in the pan at the end.
+    #[test]
+    fn the_cycle_stays_consistent_at_every_demo_speed() {
+        for speed in crate::roaster::SPEED_STEPS {
+            let n = 300;
+            let mut rig = Rig::at_speed(n, speed);
+            rig.cycle.press_enter();
+            rig.until_phase(RoastPhase::Done, |rig| {
+                if rig.d.at() == Where::Pan {
+                    let r = rig.d.report();
+                    assert_eq!(r.below_floor, 0, "{speed}x: bean below the floor");
+                    assert_eq!(r.outside_wall, 0, "{speed}x: bean outside the wall");
+                }
+            });
+            rig.run_secs(6.0, |_| {});
+            let shown = (0..n).filter(|&i| rig.d.current(i).is_some()).count();
+            assert_eq!(shown, n, "{speed}x: every bean ends in the pan");
+        }
     }
 }

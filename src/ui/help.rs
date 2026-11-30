@@ -45,8 +45,22 @@ pub const HELP: [(&str, &[(&str, &str)]); 4] = [
             ("Esc", "abort (emergency stop)"),
         ],
     ),
-    ("Display", &[("F3", "FPS counter"), ("H", "this help")]),
+    (
+        "Display",
+        &[("S", "settings"), ("F3", "FPS counter"), ("H", "this help")],
+    ),
 ];
+
+/// Whether the "H  Help" hint (top left) is showing; on by default. The `H` key works
+/// either way. The settings pop-up flips it.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShowHelpHint(pub bool);
+
+impl Default for ShowHelpHint {
+    fn default() -> Self {
+        Self(true)
+    }
+}
 
 #[derive(Component)]
 struct HelpBackdrop;
@@ -59,10 +73,14 @@ impl Plugin for HelpPlugin {
     fn build(&self, app: &mut App) {
         let open = std::env::var_os("COFFEEVISUAL_UI_HELP").is_some_and(|v| !v.is_empty());
         app.insert_resource(HelpOpen(open))
+            .init_resource::<ShowHelpHint>()
             .add_systems(Startup, spawn_help.after(super::spawn_root))
             // Before the roast cycle and the orbit camera read the keyboard.
             .add_systems(PreUpdate, close_on_escape.after(InputSystems))
-            .add_systems(Update, (toggle_on_key, hint_click, show_hide).chain());
+            .add_systems(
+                Update,
+                (toggle_on_key, hint_click, show_hide, show_hint).chain(),
+            );
     }
 }
 
@@ -244,6 +262,15 @@ fn show_hide(
     }
 }
 
+fn show_hint(show: Res<ShowHelpHint>, mut hint: Query<&mut Node, With<HelpHint>>) {
+    if !show.is_changed() {
+        return;
+    }
+    for mut n in &mut hint {
+        n.display = if show.0 { Display::Flex } else { Display::None };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,11 +302,37 @@ mod tests {
             "Esc",
             "F3",
             "H",
+            "S",
         ] {
             assert!(keys().contains(&k), "help does not list {k}: {listed}");
         }
         let groups: Vec<_> = HELP.iter().map(|(g, _)| *g).collect();
         assert_eq!(groups, ["Camera", "Machine", "Roast", "Display"]);
+    }
+
+    #[test]
+    fn the_hint_can_be_hidden_without_losing_the_key() {
+        let mut app = App::new();
+        app.init_resource::<ShowHelpHint>()
+            .init_resource::<HelpOpen>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, (toggle_on_key, show_hint).chain());
+        let hint = app.world_mut().spawn((HelpHint, Node::default())).id();
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(hint).unwrap().display,
+            Display::Flex
+        );
+        app.world_mut().resource_mut::<ShowHelpHint>().0 = false;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyH);
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(hint).unwrap().display,
+            Display::None
+        );
+        assert!(app.world().resource::<HelpOpen>().0, "H still opens help");
     }
 
     #[test]

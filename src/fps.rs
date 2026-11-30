@@ -18,8 +18,19 @@ impl Plugin for FpsPlugin {
             REFRESH_SECS,
             TimerMode::Repeating,
         )))
+        .init_resource::<ShowFps>()
         .add_systems(Startup, spawn_fps)
-        .add_systems(Update, (toggle_fps, update_fps));
+        .add_systems(Update, (toggle_fps, show_fps, update_fps).chain());
+    }
+}
+
+/// Whether the counter is showing (on by default). `F3` and the settings pop-up flip it.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShowFps(pub bool);
+
+impl Default for ShowFps {
+    fn default() -> Self {
+        Self(true)
     }
 }
 
@@ -58,15 +69,18 @@ fn spawn_fps(mut commands: Commands, font: Res<UiFont>) {
     ));
 }
 
-fn toggle_fps(keys: Res<ButtonInput<KeyCode>>, mut root: Query<&mut Node, With<FpsRoot>>) {
+fn toggle_fps(keys: Res<ButtonInput<KeyCode>>, mut show: ResMut<ShowFps>) {
     if keys.just_pressed(KeyCode::F3) {
-        for mut node in &mut root {
-            node.display = if node.display == Display::None {
-                Display::Flex
-            } else {
-                Display::None
-            };
-        }
+        show.0 = !show.0;
+    }
+}
+
+fn show_fps(show: Res<ShowFps>, mut root: Query<&mut Node, With<FpsRoot>>) {
+    if !show.is_changed() {
+        return;
+    }
+    for mut node in &mut root {
+        node.display = if show.0 { Display::Flex } else { Display::None };
     }
 }
 
@@ -97,6 +111,30 @@ fn update_fps(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn f3_and_the_resource_show_and_hide_the_counter() {
+        let mut app = App::new();
+        app.init_resource::<ShowFps>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, (toggle_fps, show_fps).chain());
+        let root = app.world_mut().spawn((FpsRoot, Node::default())).id();
+        app.update();
+        let display = |app: &App| app.world().get::<Node>(root).unwrap().display;
+        assert_eq!(display(&app), Display::Flex, "on by default");
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::F3);
+        app.update();
+        assert!(!app.world().resource::<ShowFps>().0);
+        assert_eq!(display(&app), Display::None);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut().resource_mut::<ShowFps>().0 = true;
+        app.update();
+        assert_eq!(display(&app), Display::Flex);
+    }
 
     #[test]
     fn colour_thresholds() {

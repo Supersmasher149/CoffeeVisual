@@ -161,6 +161,49 @@ pub fn chip_button(font: &UiFont, label: &str, key: &str) -> impl Bundle {
     )
 }
 
+/// A compact square button for a `−` / `+` stepper.
+pub fn step_button(font: &UiFont, glyph: &str) -> impl Bundle {
+    (
+        Button,
+        UiButton(ButtonKind::Normal),
+        ButtonState::default(),
+        Node {
+            width: Val::Px(28.0),
+            height: Val::Px(26.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(RADIUS - 3.0)),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        BorderColor::all(Color::NONE),
+        children![(ButtonLabel, text(font, FONT_TITLE, TEXT, glyph))],
+    )
+}
+
+/// A compact on/off button with one label that lights up when on.
+pub fn toggle_button(font: &UiFont, label: &str) -> impl Bundle {
+    (
+        Button,
+        UiButton(ButtonKind::Normal),
+        ButtonState::default(),
+        Node {
+            min_width: Val::Px(64.0),
+            height: Val::Px(26.0),
+            padding: UiRect::axes(Val::Px(8.0), Val::Px(0.0)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(RADIUS - 3.0)),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        BorderColor::all(Color::NONE),
+        children![(ButtonLabel, text(font, FONT_BODY, TEXT, label))],
+    )
+}
+
 /// A small rounded key cap ("Enter", "F3") for the help panel.
 pub fn key_chip(font: &UiFont, key: &str) -> impl Bundle {
     (
@@ -288,7 +331,7 @@ mod tests {
     fn font_has_the_glyphs_the_panels_use() {
         assert!(Font::try_from_bytes(FONT_BYTES.to_vec()).is_ok());
         let face = ttf_parser::Face::parse(FONT_BYTES, 0).expect("font parses");
-        for c in ['°', 'C', '—', '→', '√'] {
+        for c in ['°', 'C', '—', '→', '√', '−', '…'] {
             assert!(face.glyph_index(c).is_some(), "no glyph for {c:?}");
         }
     }

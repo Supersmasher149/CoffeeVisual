@@ -4,7 +4,7 @@
 //! Layout (all absolute, pointer-transparent containers; only panels catch clicks):
 //! - top left: the "H Help" hint ([`UiSlots::top_left`])
 //! - top centre: the progress strip ([`UiSlots::top_centre`])
-//! - top right: **reserved for settings** ([`UiSlots::top_right`], empty for now)
+//! - top right: the gear Settings button and its pop-up (`S`, `settings.rs`)
 //! - bottom centre: the control bar ([`UiSlots::bottom_centre`])
 //! - bottom right: the FPS counter (`F3`)
 //!
@@ -29,6 +29,7 @@
 mod controlbar;
 mod help;
 mod progress;
+mod settings;
 pub mod style;
 
 use crate::fps::FpsPlugin;
@@ -53,8 +54,7 @@ pub struct UiPointer {
 pub struct UiSlots {
     pub top_left: Entity,
     pub top_centre: Entity,
-    /// Reserved for a settings button (nothing uses it yet).
-    #[allow(dead_code)]
+    /// The settings (gear) button.
     pub top_right: Entity,
     pub bottom_centre: Entity,
 }
@@ -76,6 +76,7 @@ impl Plugin for UiPlugin {
                 help::HelpPlugin,
                 progress::ProgressPlugin,
                 controlbar::ControlBarPlugin,
+                settings::SettingsPlugin,
             ))
             .add_systems(Startup, spawn_root)
             .add_systems(PreUpdate, track_pointer.after(PickingSystems::Hover))

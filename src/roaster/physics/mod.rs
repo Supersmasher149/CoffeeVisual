@@ -28,10 +28,13 @@ mod engine;
 use super::HopperGate;
 use super::controls::{AgitatorAngle, RoasterCommand};
 use super::cycle::{
-    Bean, CycleAction, DOOR_POS, RoastCycle, RoastPhase, TIME_SCALE, animate_beans, hash01,
-    parse_bean_count,
+    Bean, CycleAction, DOOR_POS, RespawnBeans, RoastCycle, RoastPhase, TIME_SCALE, animate_beans,
+    hash01, parse_bean_count,
 };
+use super::settings::{BeanSettling, Settings};
 use bevy::prelude::*;
+use bevy::tasks::futures::check_ready;
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use driver::{Driver, Tick};
 use geometry::PAN_CENTRE_Z;
 use sim::Report;
@@ -131,7 +134,12 @@ impl Plugin for PhysicsPlugin {
             mode = PhysicsMode::Off;
         }
         app.insert_resource(mode);
-        if mode == PhysicsMode::Off {
+        #[cfg(feature = "physics-engine")]
+        if mode == PhysicsMode::Engine {
+            app.world_mut()
+                .resource_mut::<Time<Virtual>>()
+                .set_max_delta(std::time::Duration::from_millis(100));
+            engine::build(app);
             return;
         }
         // If physics ever costs more than a frame, slow the simulation down
@@ -139,20 +147,24 @@ impl Plugin for PhysicsPlugin {
         app.world_mut()
             .resource_mut::<Time<Virtual>>()
             .set_max_delta(std::time::Duration::from_millis(100));
-        match mode {
-            PhysicsMode::Custom => {
-                app.init_resource::<CustomPhysics>()
-                    .add_systems(PostStartup, init_custom)
-                    .add_systems(FixedUpdate, step_custom)
-                    .add_systems(
-                        Update,
-                        (watch_resets, apply_custom.after(animate_beans)).chain(),
-                    );
-            }
-            #[cfg(feature = "physics-engine")]
-            PhysicsMode::Engine => engine::build(app),
-            _ => {}
-        }
+        // Registered even when the physics starts off, so the settings pop-up can
+        // switch it on live; every system does nothing unless the mode is `Custom`.
+        app.init_resource::<CustomPhysics>()
+            .add_systems(PostStartup, init_custom)
+            .add_systems(
+                FixedUpdate,
+                step_custom.run_if(|m: Res<PhysicsMode>| *m == PhysicsMode::Custom),
+            )
+            .add_systems(
+                Update,
+                (
+                    watch_resets,
+                    rebuild_custom,
+                    poll_settle,
+                    apply_custom.after(animate_beans),
+                )
+                    .chain(),
+            );
     }
 }
 
@@ -195,19 +207,65 @@ pub(crate) fn door_state(k: usize, age: f32) -> (Vec3, Vec3) {
 #[derive(Resource, Default)]
 struct CustomPhysics {
     driver: Option<Driver>,
+    /// A driver being built off the main thread (settling a fresh pile).
+    task: Option<Task<Driver>>,
     /// Esc (or Reset while idle) was pressed: put every bean back.
     pending_reset: bool,
     last_log: f64,
 }
 
-/// Builds the driver (and settles the starting pile) once the beans exist.
-fn init_custom(beans: Query<&Bean>, mut cp: ResMut<CustomPhysics>) {
-    let mut list: Vec<&Bean> = beans.iter().collect();
-    list.sort_by_key(|b| b.idx());
-    cp.driver = Some(Driver::new(
-        list.iter().map(|b| b.yaw()).collect(),
-        list.iter().map(|b| b.drop_rank()).collect(),
-    ));
+/// A driver for a batch of `count` beans, with its starting pile settled (about a
+/// second of work at 3,000 beans).
+fn build_driver(count: usize) -> Driver {
+    let beans: Vec<Bean> = (0..count as u32)
+        .map(|i| Bean::for_count(i, count))
+        .collect();
+    Driver::new(
+        beans.iter().map(|b| b.yaw()).collect(),
+        beans.iter().map(|b| b.drop_rank()).collect(),
+    )
+}
+
+/// Builds the driver (and settles the starting pile) at startup, on the main thread.
+fn init_custom(settings: Res<Settings>, mode: Res<PhysicsMode>, mut cp: ResMut<CustomPhysics>) {
+    if *mode == PhysicsMode::Custom {
+        cp.driver = Some(build_driver(settings.bean_count));
+    }
+}
+
+/// After the beans were respawned: drop the old driver and settle a new pile on a
+/// background thread, so the app stays responsive. The beans stay hidden and the cycle
+/// cannot start until it is ready ([`BeanSettling`]).
+fn rebuild_custom(
+    mut respawned: MessageReader<RespawnBeans>,
+    mode: Res<PhysicsMode>,
+    mut cp: ResMut<CustomPhysics>,
+    mut settling: ResMut<BeanSettling>,
+) {
+    let Some(last) = respawned.read().last().copied() else {
+        return;
+    };
+    cp.driver = None;
+    cp.task = None;
+    cp.pending_reset = false;
+    if *mode != PhysicsMode::Custom {
+        settling.0 = false;
+        return;
+    }
+    let count = last.count;
+    cp.task = Some(AsyncComputeTaskPool::get().spawn(async move { build_driver(count) }));
+    settling.0 = true;
+}
+
+fn poll_settle(mut cp: ResMut<CustomPhysics>, mut settling: ResMut<BeanSettling>) {
+    let Some(task) = cp.task.as_mut() else {
+        return;
+    };
+    if let Some(driver) = check_ready(task) {
+        cp.driver = Some(driver);
+        cp.task = None;
+        settling.0 = false;
+    }
 }
 
 fn watch_resets(
@@ -298,6 +356,38 @@ fn apply_custom(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_respawn_settles_a_new_pile_in_the_background() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<CustomPhysics>()
+            .init_resource::<BeanSettling>()
+            .insert_resource(PhysicsMode::Custom)
+            .add_message::<RespawnBeans>()
+            .add_systems(Update, (rebuild_custom, poll_settle).chain());
+        app.update();
+        assert!(!app.world().resource::<BeanSettling>().0);
+        app.world_mut().write_message(RespawnBeans { count: 300 });
+        app.update();
+        // The frame that asked for it returns at once; the pile settles meanwhile.
+        let mut frames = 0;
+        while app.world().resource::<BeanSettling>().0 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.update();
+            frames += 1;
+            assert!(frames < 4_000, "never finished settling");
+        }
+        let cp = app.world().resource::<CustomPhysics>();
+        assert_eq!(cp.driver.as_ref().map(|d| d.count()), Some(300));
+        assert!(cp.task.is_none());
+        // Physics off: no driver, nothing settling.
+        *app.world_mut().resource_mut::<PhysicsMode>() = PhysicsMode::Off;
+        app.world_mut().write_message(RespawnBeans { count: 1_000 });
+        app.update();
+        assert!(!app.world().resource::<BeanSettling>().0);
+        assert!(app.world().resource::<CustomPhysics>().driver.is_none());
+    }
 
     #[test]
     fn mode_parsing() {

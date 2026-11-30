@@ -11,10 +11,17 @@
 
 use super::controls::{AgitatorAngle, RoasterCommand, RoasterControls, drive_rotors};
 use super::parts::AGITATOR_ARM_YAW;
+use super::physics::PhysicsMode;
+use super::settings::{Applied, BeanSettling, Settings, SettingsRequest, apply, sim_dt};
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-/// Simulated seconds per wall-clock second. A 9-minute roast takes 45 s.
+/// The reference demo speed: simulated seconds per wall-clock second at the default
+/// setting. A 9-minute roast takes 45 s. Every scripted timing below (gate delays, the
+/// pour, the trier samples) is written in seconds at this speed, so they scale with the
+/// phase when the speed setting changes ([`Settings::speed`], applied in [`drive_cycle`]):
+/// the whole choreography just plays faster or slower, and a speed change mid-phase
+/// never makes anything jump.
 pub const TIME_SCALE: f32 = 12.0;
 /// Phase lengths in *simulated* seconds.
 const PREHEAT_SIM: f32 = 72.0;
@@ -592,8 +599,13 @@ pub fn bean_pose(phase: RoastPhase, elapsed: f32, b: &Bean, phi: f32) -> Option<
     }
 }
 
+/// The batch's shared mesh and material pool. Replaced as a whole when the beans are
+/// respawned, so the old assets are freed with the old beans.
 #[derive(Resource)]
-pub(super) struct BeanMaterials(Vec<Handle<StandardMaterial>>);
+pub(super) struct BeanMaterials {
+    pool: Vec<Handle<StandardMaterial>>,
+    mesh: Handle<Mesh>,
+}
 
 /// Bean count from the `COFFEEVISUAL_BEANS` value: the default when unset,
 /// invalid or 0, otherwise clamped to [`MAX_BEAN_COUNT`].
@@ -608,14 +620,13 @@ fn bean_count() -> usize {
     parse_bean_count(std::env::var("COFFEEVISUAL_BEANS").ok().as_deref())
 }
 
-fn spawn_beans(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    // Pool index = colour step * BEAN_VARIANTS + variant. A variant nudges
-    // brightness and roughness, so a batch is not uniform without one
-    // material per bean. Green beans are matte; roasting adds a sheen.
+/// Builds the mesh and material pool. Pool index = colour step * BEAN_VARIANTS +
+/// variant. A variant nudges brightness and roughness, so a batch is not uniform
+/// without one material per bean. Green beans are matte; roasting adds a sheen.
+fn build_bean_assets(
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) -> BeanMaterials {
     let pool: Vec<Handle<StandardMaterial>> = (0..COLOR_STEPS * BEAN_VARIANTS)
         .map(|k| {
             let (step, variant) = (k / BEAN_VARIANTS, k % BEAN_VARIANTS);
@@ -635,20 +646,99 @@ fn spawn_beans(
             })
         })
         .collect();
-    let mesh = meshes.add(crate::bean::coffee_bean_mesh(20, 14));
-    let count = bean_count();
+    BeanMaterials {
+        pool,
+        mesh: meshes.add(crate::bean::coffee_bean_mesh(20, 14)),
+    }
+}
+
+/// Spawns `count` beans on the scripted hopper pile. With `hidden` they start
+/// invisible: the physics shows them once it has a settled pile for them.
+fn spawn_batch(commands: &mut Commands, assets: &BeanMaterials, count: usize, hidden: bool) {
     for i in 0..count {
         let bean = Bean::for_count(i as u32, count);
         commands.spawn((
             Name::new("RoastBean"),
             bean,
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(pool[i % BEAN_VARIANTS].clone()),
+            Mesh3d(assets.mesh.clone()),
+            MeshMaterial3d(assets.pool[i % BEAN_VARIANTS].clone()),
             Transform::from_translation(bean.pile)
                 .with_scale(Vec3::splat(crate::BEAN_SCALE * BEAN_DEMO_SCALE)),
+            if hidden {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            },
         ));
     }
-    commands.insert_resource(BeanMaterials(pool));
+}
+
+fn spawn_beans(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    settings: Res<Settings>,
+    mode: Res<PhysicsMode>,
+) {
+    let assets = build_bean_assets(&mut meshes, &mut materials);
+    spawn_batch(
+        &mut commands,
+        &assets,
+        settings.bean_count,
+        *mode == PhysicsMode::Custom,
+    );
+    commands.insert_resource(assets);
+}
+
+/// Tells the physics that the beans were respawned (it rebuilds and re-settles the pile).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RespawnBeans {
+    pub count: usize,
+}
+
+/// Applies the pop-up's requests. A new bean count or physics mode despawns the old
+/// beans, builds a fresh mesh and material pool, spawns the new batch, puts the cycle
+/// back to Idle and tells the physics ([`RespawnBeans`]); a new speed just changes how
+/// fast [`drive_cycle`] advances the clock.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_settings(
+    mut requests: MessageReader<SettingsRequest>,
+    mut settings: ResMut<Settings>,
+    mut mode: ResMut<PhysicsMode>,
+    mut cycle: ResMut<RoastCycle>,
+    settling: Res<BeanSettling>,
+    old: Query<Entity, With<Bean>>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut out: MessageWriter<RespawnBeans>,
+) {
+    let mut rebuild = false;
+    for req in requests.read() {
+        // A rebuild earlier in this frame is still settling as far as later requests go.
+        let busy = settling.0 || rebuild;
+        if apply(&mut settings, &mut mode, *req, cycle.phase, busy) == Applied::Rebuild {
+            rebuild = true;
+        }
+    }
+    if !rebuild {
+        return;
+    }
+    for e in &old {
+        commands.entity(e).despawn();
+    }
+    let assets = build_bean_assets(&mut meshes, &mut materials);
+    spawn_batch(
+        &mut commands,
+        &assets,
+        settings.bean_count,
+        *mode == PhysicsMode::Custom,
+    );
+    commands.insert_resource(assets);
+    cycle.abort();
+    out.write(RespawnBeans {
+        count: settings.bean_count,
+    });
 }
 
 /// Pool slot for a bean at colour parameter `s`: its step plus its fixed variant.
@@ -680,7 +770,7 @@ pub(super) fn animate_beans(
             let idx = pool_index(&bean, bean.color_s(cycle.phase, cycle.elapsed));
             if idx != bean.mat {
                 bean.mat = idx;
-                mat.0 = pool.0[idx].clone();
+                mat.0 = pool.pool[idx].clone();
             }
             bean.phi_land = f32::NAN;
             continue;
@@ -707,7 +797,7 @@ pub(super) fn animate_beans(
         let idx = pool_index(&bean, s);
         if idx != bean.mat {
             bean.mat = idx;
-            mat.0 = pool.0[idx].clone();
+            mat.0 = pool.pool[idx].clone();
         }
     }
     if let (Some(mut b), Some(t0)) = (bench, started) {
@@ -737,11 +827,18 @@ fn cycle_keys(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<CycleActio
 
 fn drive_cycle(
     time: Res<Time>,
+    settings: Res<Settings>,
+    settling: Res<BeanSettling>,
     mut actions: MessageReader<CycleAction>,
     controls: Res<RoasterControls>,
     mut cycle: ResMut<RoastCycle>,
     mut out: MessageWriter<RoasterCommand>,
 ) {
+    if settling.0 {
+        // A fresh pile is still settling: nothing starts until it is ready.
+        actions.clear();
+        return;
+    }
     let mut cur = *controls;
     let mut sent: Vec<RoasterCommand> = Vec::new();
     // Abort wins over Next, as Esc did over Enter.
@@ -756,7 +853,7 @@ fn drive_cycle(
             cur.apply(RoasterCommand::EmergencyStop);
         }
         Some(CycleAction::Next) => cycle.press_enter(),
-        None => cycle.step(time.delta_secs().min(0.1) * TIME_SCALE),
+        None => cycle.step(sim_dt(time.delta_secs(), settings.speed)),
     }
     sent.extend(cycle.sync(&cur));
     for cmd in sent {
@@ -1008,12 +1105,25 @@ impl Plugin for CyclePlugin {
             .add_systems(Startup, bench_setup)
             .add_systems(Update, bench.after(drive_cycle).before(animate_beans));
         }
+        // Bench and record runs ignore the settings pop-up.
+        let locked = std::env::var_os("COFFEEVISUAL_BENCH").is_some()
+            || std::env::var_os("COFFEEVISUAL_RECORD").is_some();
         app.init_resource::<RoastCycle>()
+            .insert_resource(Settings::new(bean_count(), locked))
+            .init_resource::<BeanSettling>()
             .add_message::<CycleAction>()
+            .add_message::<SettingsRequest>()
+            .add_message::<RespawnBeans>()
             .add_systems(Startup, spawn_beans)
             .add_systems(
                 Update,
-                (cycle_keys, drive_cycle, animate_beans.after(drive_rotors)).chain(),
+                (
+                    apply_settings,
+                    cycle_keys,
+                    drive_cycle,
+                    animate_beans.after(drive_rotors),
+                )
+                    .chain(),
             );
     }
 }
@@ -1363,5 +1473,213 @@ mod tests {
     fn clock_format() {
         assert_eq!(format_clock(0.0), "00:00");
         assert_eq!(format_clock(545.0), "09:05");
+    }
+
+    // ------------------------------------------------ settings: speed
+
+    /// Plays the cycle at `speed` in 60 fps frames; returns real seconds until `stop`.
+    fn real_secs_until(speed: f32, stop: impl Fn(&RoastCycle) -> bool) -> f32 {
+        let mut c = RoastCycle::default();
+        c.press_enter();
+        let mut real = 0.0;
+        while !stop(&c) {
+            c.step(sim_dt(1.0 / 60.0, speed));
+            real += 1.0 / 60.0;
+            assert!(real < 400.0, "never stopped at {speed}x");
+        }
+        real
+    }
+
+    #[test]
+    fn every_speed_step_keeps_the_phase_durations_in_real_seconds() {
+        for speed in crate::roaster::SPEED_STEPS {
+            let total = real_secs_until(speed, |c| c.phase == RoastPhase::Done);
+            let want = 924.0 / speed;
+            assert!(
+                (total - want).abs() < 0.1,
+                "{speed}x: {total} s real, expected {want}"
+            );
+            // Each phase on its own.
+            let upto = |p: RoastPhase| real_secs_until(speed, |c| c.phase == p);
+            let roast = upto(RoastPhase::Drop) - upto(RoastPhase::Roast);
+            assert!(
+                (roast - ROAST_SIM / speed).abs() < 0.1,
+                "{speed}x: roast {roast} s"
+            );
+        }
+    }
+
+    #[test]
+    fn temperature_clock_and_first_crack_depend_on_simulated_time_not_speed() {
+        // The same simulated moment in the roast reads the same at every speed.
+        for speed in crate::roaster::SPEED_STEPS {
+            let real = (PREHEAT_SIM + CHARGE_SIM + 500.0) / speed;
+            let mut c = RoastCycle::default();
+            c.press_enter();
+            let mut t = 0.0;
+            while t < real {
+                c.step(sim_dt(1.0 / 120.0, speed));
+                t += 1.0 / 120.0;
+            }
+            assert_eq!(c.phase, RoastPhase::Roast, "{speed}x");
+            assert!((c.elapsed - 500.0).abs() < 1.0, "{speed}x: {}", c.elapsed);
+            assert!((c.temperature() - roast_curve(500.0)).abs() < 0.5);
+            assert!((c.roast_clock() - (CHARGE_SIM + 500.0)).abs() < 1.0);
+            assert!(first_crack(c.phase, c.elapsed));
+        }
+    }
+
+    #[test]
+    fn changing_speed_mid_phase_continues_from_the_same_simulated_moment() {
+        let mut c = RoastCycle::default();
+        c.press_enter();
+        c.press_enter();
+        c.press_enter(); // roast
+        for _ in 0..600 {
+            c.step(sim_dt(1.0 / 60.0, 12.0)); // 10 s real at 12x = 120 simulated
+        }
+        let before = (c.phase, c.elapsed, c.temperature());
+        assert_eq!(before.0, RoastPhase::Roast);
+        assert!((before.1 - 120.0).abs() < 0.1);
+        c.step(0.0);
+        assert_eq!((c.phase, c.elapsed), (before.0, before.1), "no jump");
+        // The remaining 420 simulated seconds take 420 / 48 real seconds at 48x.
+        let mut real = 0.0f32;
+        while c.phase == RoastPhase::Roast {
+            c.step(sim_dt(1.0 / 60.0, 48.0));
+            real += 1.0 / 60.0;
+        }
+        assert!((real - 420.0 / 48.0).abs() < 0.05, "{real}");
+    }
+
+    // ---------------------------------------- settings: respawning beans
+
+    use super::super::settings::{BeanSettling, Settings, SettingsRequest};
+
+    fn respawn_app(count: usize, mode: PhysicsMode) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<RoastCycle>()
+            .init_resource::<BeanSettling>()
+            .insert_resource(Settings::new(count, false))
+            .insert_resource(mode)
+            .add_message::<SettingsRequest>()
+            .add_message::<RespawnBeans>()
+            .add_systems(Startup, spawn_beans)
+            .add_systems(Update, apply_settings);
+        app.update();
+        app
+    }
+
+    fn beans(app: &mut App) -> Vec<(Entity, Bean)> {
+        let mut q = app.world_mut().query::<(Entity, &Bean)>();
+        q.iter(app.world()).map(|(e, b)| (e, *b)).collect()
+    }
+
+    fn entities(app: &App) -> usize {
+        app.world().entities().count_spawned() as usize
+    }
+
+    fn live_assets(app: &App) -> (usize, usize) {
+        (
+            app.world().resource::<Assets<Mesh>>().len(),
+            app.world().resource::<Assets<StandardMaterial>>().len(),
+        )
+    }
+
+    fn request(app: &mut App, r: SettingsRequest) {
+        app.world_mut().write_message(r);
+        app.update();
+        app.update(); // asset drops are processed a frame later
+    }
+
+    #[test]
+    fn respawning_gives_exactly_that_many_beans_inside_the_funnel_and_leaks_nothing() {
+        let mut app = respawn_app(3_000, PhysicsMode::Off);
+        assert_eq!(beans(&mut app).len(), 3_000);
+        // One extra batch of each size first, so lazily created resources exist.
+        let base_entities = entities(&app) - 3_000;
+        let base_assets = live_assets(&app);
+        for n in crate::roaster::BEAN_STEPS
+            .into_iter()
+            .chain([300, 3_000, 5_000, 3_000])
+        {
+            let old: Vec<Entity> = beans(&mut app).iter().map(|(e, _)| *e).collect();
+            request(&mut app, SettingsRequest::Beans(n));
+            let now = beans(&mut app);
+            if old.len() == n {
+                continue; // an unchanged count is a no-op
+            }
+            assert_eq!(now.len(), n, "exactly {n} beans");
+            assert!(
+                now.iter().all(|(e, _)| !old.contains(e)),
+                "the old beans are gone"
+            );
+            assert_eq!(entities(&app), base_entities + n, "no entity leak at {n}");
+            assert_eq!(live_assets(&app), base_assets, "no asset leak at {n}");
+            assert_eq!(app.world().resource::<Settings>().bean_count, n);
+            // Every bean is on the pile, inside the funnel.
+            let mut idx: Vec<u32> = now.iter().map(|(_, b)| b.idx()).collect();
+            idx.sort_unstable();
+            assert!(idx.iter().copied().eq(0..n as u32), "bean ids 0..{n}");
+            for (_, b) in &now {
+                let p = bean_pose(RoastPhase::Idle, 0.0, b, 0.0).unwrap().pos;
+                let r = Vec2::new(p.x, p.z - HOPPER_Z).length();
+                let wall = mesh_inner_radius((p.y - BEAN_REACH).max(1.60));
+                assert!(
+                    r + BEAN_REACH <= wall + 1e-4,
+                    "bean outside the funnel at {n}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn spawn_respawn_respawn_keeps_the_entity_count() {
+        let mut app = respawn_app(1_000, PhysicsMode::Off);
+        let first = entities(&app);
+        request(&mut app, SettingsRequest::Beans(300));
+        request(&mut app, SettingsRequest::Beans(1_000));
+        assert_eq!(entities(&app), first);
+        assert_eq!(beans(&mut app).len(), 1_000);
+    }
+
+    #[test]
+    fn a_respawn_resets_the_cycle_to_idle_and_tells_the_physics() {
+        let mut app = respawn_app(300, PhysicsMode::Custom);
+        // With physics the beans start hidden until the settled pile is ready.
+        let mut q = app.world_mut().query::<&Visibility>();
+        assert!(q.iter(app.world()).all(|v| *v == Visibility::Hidden));
+        app.world_mut().resource_mut::<RoastCycle>().phase = RoastPhase::Done;
+        request(&mut app, SettingsRequest::Beans(1_000));
+        assert_eq!(app.world().resource::<RoastCycle>().phase, RoastPhase::Idle);
+        let msgs = app.world().resource::<Messages<RespawnBeans>>();
+        let mut cursor = msgs.get_cursor();
+        assert_eq!(
+            cursor.read(msgs).map(|m| m.count).collect::<Vec<_>>(),
+            [1_000]
+        );
+    }
+
+    #[test]
+    fn beans_cannot_be_respawned_mid_roast_or_while_settling() {
+        let mut app = respawn_app(300, PhysicsMode::Off);
+        let before: Vec<Entity> = beans(&mut app).iter().map(|(e, _)| *e).collect();
+        app.world_mut().resource_mut::<RoastCycle>().phase = RoastPhase::Roast;
+        request(&mut app, SettingsRequest::Beans(1_000));
+        request(&mut app, SettingsRequest::Physics(true));
+        app.world_mut().resource_mut::<RoastCycle>().phase = RoastPhase::Idle;
+        app.world_mut().resource_mut::<BeanSettling>().0 = true;
+        request(&mut app, SettingsRequest::Beans(1_000));
+        let after: Vec<Entity> = beans(&mut app).iter().map(|(e, _)| *e).collect();
+        assert_eq!(before.len(), after.len());
+        assert!(before.iter().all(|e| after.contains(e)), "same beans");
+        assert_eq!(
+            *app.world().resource::<PhysicsMode>(),
+            PhysicsMode::Off,
+            "mode untouched"
+        );
     }
 }

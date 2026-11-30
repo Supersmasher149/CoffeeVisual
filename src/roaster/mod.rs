@@ -12,11 +12,17 @@ mod demo;
 pub use controls::{RoasterCommand, RoasterControls};
 pub use cycle::{CycleAction, RoastCycle, RoastPhase, bean_swatch, first_crack, format_clock};
 pub use demo::{CameraView, headless};
+pub use physics::PhysicsMode;
+pub use settings::{
+    BEAN_STEPS, BeanSettling, SPEED_STEPS, Settings, SettingsRequest, Step, can_step, speed_label,
+    step_in, thousands,
+};
 mod look;
 mod materials;
 mod mesh;
 mod parts;
 mod physics;
+mod settings;
 pub(crate) mod textures;
 
 use bevy::prelude::*;
