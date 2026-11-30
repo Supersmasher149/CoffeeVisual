@@ -1,6 +1,4 @@
 /target
-# Local secrets written by `elevenlabs onboard`
-/.env
 
 # macOS Finder metadata
 .DS_Store

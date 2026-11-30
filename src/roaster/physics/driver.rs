@@ -729,9 +729,8 @@ mod tests {
             });
             let pan = rig.d.pan();
             let mut inside = 0;
-            for i in 0..n {
-                let p = pan.pos[i];
-                let near = pan.state[i] != 0 && p.x.hypot(p.z) > WALL_R - BAND;
+            for (i, (&p, &state)) in pan.pos.iter().zip(&pan.state).enumerate().take(n) {
+                let near = state != 0 && p.x.hypot(p.z) > WALL_R - BAND;
                 match (near, in_band_since[i]) {
                     (true, None) => in_band_since[i] = Some(t),
                     (false, Some(t0)) => {

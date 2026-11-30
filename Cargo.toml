@@ -2,6 +2,7 @@
 name = "coffee_visual"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.93"
 license = "MIT"
 description = "A procedural 3D Probat P12-2 coffee roaster with animated roast cycle and bean physics, built with Bevy"
 repository = "https://github.com/Supersmasher149/CoffeeVisual"
@@ -17,6 +18,11 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Release builds (only if ever shipped): smaller, faster binary at the cost of build time
+[profile.release]
+lto = "thin"
+codegen-units = 1
 
 [features]
 # Optional: avian3d as a second physics backend (COFFEEVISUAL_PHYSICS=engine).
