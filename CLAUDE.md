@@ -33,7 +33,7 @@ The app follows Bevy's ECS pattern. `src/main.rs` builds the `App` with `Default
   - `mesh.rs`: geometry helpers (lathe, arc lathe, extrusion of a convex profile, rounded slab and rect) with a `test_util` for validity checks.
   - `materials.rs`: the handful of shared materials, referred to by the `Mat` enum. Stainless (`Brushed`, `Steel`) uses a procedural brushed-grain metallic-roughness map; the black powder coat has a faint clearcoat. Do not enable `anisotropy_strength` on the roaster meshes: without an environment map it blows the steel out to pure white.
   - `textures.rs`: procedural, tileable, mipmapped textures generated at startup (brushed metal roughness, kraft paper). `build` makes the mip chain by hand.
-  - `mod.rs`: `spawn_roaster` turns the specs into entities (`Name`, `ChildOf`). Moving parts are named pivot nodes tagged with marker components: `Agitator`, `Drum`, `HopperGate`, `DischargeGate`, `Trier`, `ConsoleButton(1..=3)`. To make a part movable, give its spec a pivot node and add its name to the match in `spawn_roaster`.
+  - `mod.rs`: `spawn_roaster` turns the specs into entities (`Name`, `ChildOf`). Moving parts are named pivot nodes. `spawn_roaster` tags only `Agitator`, `Drum`, `HopperGate`, `DischargeGate`, `Trier` and `ConsoleButton(1..=3)` with marker components, and only `Agitator`, `Drum` and `ConsoleButton` are read elsewhere (the `HopperGate`, `DischargeGate` and `Trier` markers are unused). The behaviour is bound by node name in `controls.rs::setup_controls` (rest pose, joint, click observer, hover; also `Selector`, `EStopButton` and `EStopCollar`, which have no marker). To make a part movable, give its spec a named pivot node and add its name to the match in `setup_controls` (and a `Kind` if it is a new joint).
   - `demo.rs` (`DemoPlugin`): the hand-written orbit camera (`OrbitCamera`) and the screenshot tour. `CameraView` (message: Front, Back, Left, Right, ThreeQuarter, Bean) is what the F/B/L/R/T/G keys and the view buttons send.
   - `look.rs`: lighting and rendering look. A procedural studio cubemap (generated in code, no asset) feeds `GeneratedEnvironmentMapLight` on the camera so the metals reflect softboxes; key (shadowed, 4 cascades, 2048 map), fill and rim directional lights; a procedural concrete floor texture; linear distance fog to a horizon colour; camera with `Hdr`, AgX tonemapping, gentle `Bloom` and SMAA. Tune the environment's `intensity` against the directional lights.
   - `controls.rs` (`ControlsPlugin`): `RoasterControls` (resource, the commanded state: hopper gate, discharge gate, trier, drum and agitator motors) and `RoasterCommand` (message that changes it: five toggles, `EmergencyStop`, `Reset`). This is the single control interface. Input, mouse picking and the cycle all send commands; systems ease the parts toward the commanded state. Nothing else should move parts directly. It also lights the console buttons.
@@ -72,7 +72,7 @@ As the project grows, prefer new `Plugin`s over growing `main`.
 
 `COFFEEVISUAL_HEADLESS` and `COFFEEVISUAL_SIZE` (see "Headless mode") apply to everything below.
 
-All are read at startup (`cycle.rs`, except `COFFEEVISUAL_SHOTS` in `demo.rs`).
+All are read at startup. Most are in `cycle.rs`; `COFFEEVISUAL_SIZE`, `COFFEEVISUAL_SHOTS` and `COFFEEVISUAL_HEADLESS` are in `demo.rs`/`main.rs`, `COFFEEVISUAL_UI_STATE` in `ui/mod.rs`, `COFFEEVISUAL_UI_HELP` in `ui/help.rs`, `COFFEEVISUAL_UI_SETTINGS` in `ui/settings.rs`, `COFFEEVISUAL_PHYSICS` also in `physics/mod.rs`.
 
 - `COFFEEVISUAL_BEANS=<n>`: bean count. Default 3,000; unset, invalid or 0 falls back to the default; values above 200,000 are clamped. The hopper pile height scales with the count.
 - `COFFEEVISUAL_BENCH=<seconds>`: benchmark mode. Starts the cycle, holds one busy phase (`COFFEEVISUAL_BENCH_PHASE=cool` (default), `charge` or `drop`), turns vsync off, skips 60 warm-up frames, prints a `BENCH_TICK` line every second and one `BENCH_SUMMARY` line (avg fps, 1%-low fps, frame ms, bean animation ms), then exits.
@@ -80,7 +80,9 @@ All are read at startup (`cycle.rs`, except `COFFEEVISUAL_SHOTS` in `demo.rs`).
 - `COFFEEVISUAL_RECORD=<dir>`: runs one full cycle at a fixed 15 fps of virtual time, saves every frame as `<dir>/fNNNNN.png`, then exits.
 - `COFFEEVISUAL_SHOTS=<dir>`: saves a screenshot of each standard view into `<dir>` and exits.
 - `COFFEEVISUAL_UI_STATE=idle|preheat|charge|roast|drop|cool|done` pins the roast cycle to that phase (`roast` is just past first crack) and `COFFEEVISUAL_UI_HELP=1` starts with the help panel open, `COFFEEVISUAL_UI_SETTINGS=1` with the settings pop-up open; both are for headless UI screenshots (for example `COFFEEVISUAL_UI_STATE=roast COFFEEVISUAL_SIZE=1920x1080 COFFEEVISUAL_SHOTS=<dir>`, then look at `default.png`).
-- `COFFEEVISUAL_RECORD_PHASE=drop|cool|charge`, `COFFEEVISUAL_RECORD_SECS=<n>`, `COFFEEVISUAL_RECORD_FPS=<n>` (with `COFFEEVISUAL_RECORD`): clip mode. Starts in that phase with a close-up of the cooling pan in a small window, records `n` seconds, exits.
+- `COFFEEVISUAL_RECORD_PHASE=drop|cool|charge`, `COFFEEVISUAL_RECORD_SECS=<n>`, `COFFEEVISUAL_RECORD_FPS=<n>` (with `COFFEEVISUAL_RECORD`; fps defaults to 15, secs to 15): clip mode. Starts in that phase with a close-up of the cooling pan in a small window, records `n` seconds, exits.
+
+- `COFFEEVISUAL_SETTLE_LOG=1` (any value): debug aid in `physics/driver.rs`. Prints one `SETTLE steps=<n> awake=<n>` line when the starting hopper pile has settled (after every bean-count or physics change as well as at startup).
 
 ## Look switches
 
@@ -102,20 +104,7 @@ On by default (`COFFEEVISUAL_PHYSICS=custom`); `off` keeps the scripted beans. `
 
 ## Performance
 
-**The table below was measured windowed** (vsync off) on an M1 Pro. Headless runs a bit faster: 3,000 beans, Cool, 8 s, same machine, back to back: windowed 174 avg fps / 82 1%-low / 2.5 physics ms; headless 200, 206, 206 avg fps / 86-105 1%-low / 2.0 physics ms. Use headless numbers as the baseline for new benches and do not compare them directly with the windowed table.
-
-M1 Pro, 20 s benches, default physics (`custom`), avg fps / 1%-low fps / physics ms per frame:
-
-| Beans | Phase | avg fps | 1%-low | physics ms |
-|-------|-------|---------|--------|------------|
-| 3,000 | Charge | 228 | 83 | 0.9 |
-| 3,000 | Drop | 212 | 89 | 1.2 |
-| 3,000 | Cool | 175 | 71 | 2.2 |
-| 5,000 | Charge | 195 | 40 | 1.8 |
-| 5,000 | Drop | 204 | 76 | 1.4 |
-| 5,000 | Cool | 108 | 62 | 6.1 |
-
-Scripted (`off`), 3,000 beans, Cool: 194 / 77. Before the speed-up, 5,000 beans in Cool were 15 fps with 63 ms of physics. About 5,000 beans is the ceiling for a smooth 60 fps. Reproduce with `scripts/bench.py` (see Performance testing). Peak memory stays under 800 MB. The 5,000-bean Charge 1%-low is dominated by the bench's own 6 s restart of the phase (the pile is refilled), not by a real cycle.
+Numbers come from `scripts/bench.py` (headless) and the committed `bench-results/baseline.json`; read that file for the full ladder rather than copying numbers here. Do not compare them with older windowed figures. Headline, headless, dev profile, M1 Pro, default physics (`custom`), 20 s, median of 3, measured 2026-11-30 (commit b090fc7): 3,000 beans in Cool 164 avg fps / 75 1%-low; 5,000 beans in Cool 99 / 47. About 5,000 beans is the ceiling for a smooth 60 fps. Peak RSS in the baseline varies a lot between rows (279 to 1,622 MB) and is not a reliable per-row comparison.
 
 ### Performance testing
 
