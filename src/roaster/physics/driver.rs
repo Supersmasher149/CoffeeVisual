@@ -56,6 +56,9 @@ fn scene_for(phase: RoastPhase) -> Where {
 pub struct Driver {
     hopper: HopperSim,
     pan: PanSim,
+    /// The hopper pile's bean radius relative to `BEAN_R` (below 1 when many beans
+    /// shrank it to fit the funnel).
+    pile_scale: f32,
     /// Bean ids in the order they leave the discharge door.
     order: Vec<u32>,
     yaw: Vec<f32>,
@@ -126,6 +129,7 @@ impl Driver {
         let mut d = Self {
             hopper,
             pan,
+            pile_scale: r / BEAN_R,
             order,
             yaw,
             rest,
@@ -332,6 +336,16 @@ impl Driver {
                 || self.pos[i].distance_squared(self.prev_pos[i]) > TELEPORT * TELEPORT;
         }
         self.all_snap = false;
+    }
+
+    /// How big to draw the beans now, as a fraction of the demo size: the collision
+    /// radius over `BEAN_R`, so a pile that shrank to fit the funnel is drawn shrunk
+    /// too and the beans do not overlap each other or the wall. The pan uses `BEAN_R`.
+    pub fn visual_scale(&self) -> f32 {
+        match self.at {
+            Where::Hopper => self.pile_scale,
+            Where::Pan | Where::Hidden => 1.0,
+        }
     }
 
     /// Whether bean `i` is shown, and its current pose.

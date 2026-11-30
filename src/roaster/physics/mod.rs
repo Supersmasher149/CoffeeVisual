@@ -21,12 +21,15 @@ mod pan;
 mod sim;
 
 use super::controls::{AgitatorAngle, HopperGate, RoasterCommand};
-use super::cycle::{Bean, CycleAction, RespawnBeans, RoastCycle, animate_beans, apply_settings};
+use super::cycle::{
+    BEAN_DEMO_SCALE, Bean, CycleAction, RespawnBeans, RoastCycle, animate_beans, apply_settings,
+};
 use super::settings::{BeanSettling, Settings};
 use super::shared::{
     DOOR_POS, PHYSICS_MAX_BEANS, PhysicsMode, RoastPhase, TIME_SCALE, add_physics_time, hash01,
     parse_bean_count,
 };
+use crate::bean::BEAN_SCALE;
 use bevy::prelude::*;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
@@ -254,6 +257,7 @@ fn apply_custom(
         return;
     };
     let alpha = fixed.overstep_fraction();
+    let scale = Vec3::splat(BEAN_SCALE * BEAN_DEMO_SCALE * driver.visual_scale());
     for (bean, mut t, mut vis) in &mut q {
         match driver.pose_at(bean.idx() as usize, alpha) {
             None => {
@@ -272,6 +276,9 @@ fn apply_custom(
                 }
                 if t.rotation != q {
                     t.rotation = q;
+                }
+                if t.scale != scale {
+                    t.scale = scale;
                 }
             }
         }

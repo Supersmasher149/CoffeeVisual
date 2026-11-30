@@ -86,6 +86,8 @@ pub struct AgitatorAngle(pub f32);
 const DRUM_SPEED: f32 = 1.4; // rad/s
 /// Spring rate (1/s) for gates and trier: ~0.5 s to settle.
 const JOINT_OMEGA: f32 = 10.0;
+/// A joint this close to its target (progress, and per second) counts as settled.
+const JOINT_SETTLED: f32 = 1e-4;
 /// Spring rate for motor run-up and run-down: ~2 s.
 const MOTOR_OMEGA: f32 = 2.5;
 const PRESS_DEPTH: f32 = 0.004;
@@ -246,7 +248,14 @@ fn drive_joints(
 ) {
     let dt = time.delta_secs().min(0.1);
     for (mut j, rest, mut t) in &mut q {
-        let (v, vel) = smooth_damp(j.value, j.vel, j.kind.target(&c), JOINT_OMEGA, dt);
+        let target = j.kind.target(&c);
+        if j.value == target && j.vel == 0.0 {
+            continue; // at rest: the Transform already shows this pose
+        }
+        let (mut v, mut vel) = smooth_damp(j.value, j.vel, target, JOINT_OMEGA, dt);
+        if (v - target).abs() < JOINT_SETTLED && vel.abs() < JOINT_SETTLED {
+            (v, vel) = (target, 0.0); // snap the last hair of the exponential tail
+        }
         (j.value, j.vel) = (v, vel);
         *t = j.kind.pose(&rest.0, v);
     }
@@ -555,6 +564,56 @@ mod tests {
             c.apply(cmd);
         }
         c
+    }
+
+    #[derive(Resource, Default)]
+    struct Writes(bool);
+
+    fn note_writes(q: Query<(), Changed<Transform>>, mut w: ResMut<Writes>) {
+        w.0 = !q.is_empty();
+    }
+
+    #[test]
+    fn joints_write_their_transform_only_while_moving() {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                16,
+            )))
+            .init_resource::<RoasterControls>()
+            .init_resource::<Writes>()
+            .add_systems(Update, (drive_joints, note_writes).chain());
+        let e = app
+            .world_mut()
+            .spawn((
+                Joint {
+                    kind: Kind::Trier,
+                    value: 0.0,
+                    vel: 0.0,
+                },
+                Rest(Transform::default()),
+                Transform::default(),
+            ))
+            .id();
+        let changed = |app: &mut App| {
+            app.world_mut().resource_mut::<Writes>().0 = false;
+            app.update();
+            app.world().resource::<Writes>().0
+        };
+        app.update();
+        assert!(!changed(&mut app), "a joint at rest is left alone");
+        app.world_mut().resource_mut::<RoasterControls>().trier_out = true;
+        assert!(changed(&mut app), "a commanded joint moves");
+        for _ in 0..600 {
+            app.update();
+        }
+        let j = app.world().entity(e).get::<Joint>().unwrap();
+        assert_eq!((j.value, j.vel), (1.0, 0.0), "it settles exactly");
+        assert!(!changed(&mut app), "and then stops writing");
+        app.world_mut().resource_mut::<RoasterControls>().trier_out = false;
+        assert!(changed(&mut app), "e-stop or reset moves it again");
     }
 
     #[test]
