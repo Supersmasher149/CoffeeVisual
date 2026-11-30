@@ -30,6 +30,7 @@ The control bar along the bottom has a button for every key below, and the strip
 | `Backspace` | Reset the machine to its startup state |
 | `Enter` | Start the roast, skip to the next phase, or start a new roast after Done |
 | `Esc` | Abort the roast (with an emergency stop); closes the help panel first if it is open |
+| `S` | Settings pop-up: bean count, bean physics, demo speed (6x to 48x), FPS counter, help hint. Bean count and physics change only in Idle or Done. |
 | `F3` | Show or hide the FPS counter |
 | `H` | Help |
 
@@ -41,7 +42,7 @@ All are read at startup. Anything that takes screenshots, recordings or benchmar
 
 | Variable | What it does |
 | --- | --- |
-| `COFFEEVISUAL_BEANS=<n>` | Number of beans (default 3,000; max 200,000). About 5,000 is the ceiling for a smooth 60 fps. |
+| `COFFEEVISUAL_BEANS=<n>` | Starting number of beans (default 3,000; max 200,000; the pop-up steps 300 to 5,000 live). About 5,000 is the ceiling for a smooth 60 fps. |
 | `COFFEEVISUAL_PHYSICS=custom\|off\|engine` | Bean model: `custom` simulated beans (default), `off` scripted beans, `engine` uses avian3d (needs `--features physics-engine`). |
 | `COFFEEVISUAL_HEADLESS=1` | Render off-screen with no window (`0` forces a window). Implied by the bench, record and shots variables. |
 | `COFFEEVISUAL_SIZE=WxH` | Off-screen image size when headless (default 1280x720). |
