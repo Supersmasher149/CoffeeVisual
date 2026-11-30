@@ -10,6 +10,7 @@ pub struct Grid {
     start: Vec<u32>,
     sorted: Vec<u32>,
     cell_of: Vec<u32>,
+    cursor: Vec<u32>,
 }
 
 impl Grid {
@@ -25,6 +26,7 @@ impl Grid {
             start: vec![0; dims[0] * dims[1] * dims[2] + 1],
             sorted: Vec::new(),
             cell_of: Vec::new(),
+            cursor: Vec::new(),
         }
     }
 
@@ -38,7 +40,8 @@ impl Grid {
     }
 
     fn cell_index(&self, c: [usize; 3]) -> usize {
-        (c[1] * self.dims[2] + c[2]) * self.dims[0] + c[0]
+        // z-major, so a run of z planes is one contiguous run of slots.
+        (c[2] * self.dims[1] + c[1]) * self.dims[0] + c[0]
     }
 
     /// Rebuilds from `points` (indexed by id); only ids for which `active`
@@ -61,50 +64,70 @@ impl Grid {
         }
         self.sorted.clear();
         self.sorted.resize(n, 0);
-        let mut fill: Vec<u32> = Vec::new();
-        std::mem::swap(&mut fill, &mut self.cell_of);
-        // Second pass: place ids (use `start` as moving cursors, then undo).
-        let mut cursor = self.start.clone();
-        for (i, &c) in fill.iter().enumerate() {
+        // Second pass: place ids at a moving cursor per cell.
+        self.cursor.clear();
+        self.cursor.extend_from_slice(&self.start);
+        for (i, &c) in self.cell_of.iter().enumerate() {
             if c != u32::MAX {
-                let at = &mut cursor[c as usize];
+                let at = &mut self.cursor[c as usize];
                 self.sorted[*at as usize] = i as u32;
                 *at += 1;
             }
         }
-        self.cell_of = fill;
+    }
+
+    /// The stored ids in cell order. A "slot" is an index into this slice.
+    pub fn ids(&self) -> &[u32] {
+        &self.sorted
+    }
+
+    /// Number of z planes (the unit the pair search is split into).
+    pub fn planes(&self) -> usize {
+        self.dims[2]
+    }
+
+    /// First slot of z plane `z` (`z == planes()` gives the slot count).
+    pub fn plane_start(&self, z: usize) -> usize {
+        self.start[z * self.dims[1] * self.dims[0]] as usize
     }
 
     /// Calls `f(a, b)` once for every pair of stored ids that share a cell or
     /// sit in neighbouring cells (so every pair closer than one cell size is
     /// included). Visits each cell and its 13 "forward" neighbours only.
+    #[cfg(test)]
     pub fn for_each_pair(&self, mut f: impl FnMut(u32, u32)) {
+        self.for_each_slot_pair(0, self.dims[2], |a, b| {
+            f(self.sorted[a as usize], self.sorted[b as usize])
+        });
+    }
+
+    /// Like `for_each_pair`, but passes slots (indices into [`Grid::ids`]),
+    /// and only for pairs whose first cell lies in z planes `z0..z1`. The
+    /// second slot of a pair is always greater than the first, and lies in
+    /// plane `z1` at most.
+    pub fn for_each_slot_pair(&self, z0: usize, z1: usize, mut f: impl FnMut(u32, u32)) {
         let [dx, dy, dz] = self.dims;
-        for y in 0..dy {
-            for z in 0..dz {
+        for z in z0..z1 {
+            for y in 0..dy {
                 for x in 0..dx {
                     let c = self.cell_index([x, y, z]);
-                    let (a0, a1) = (self.start[c] as usize, self.start[c + 1] as usize);
+                    let (a0, a1) = (self.start[c], self.start[c + 1]);
                     if a0 == a1 {
                         continue;
                     }
-                    let own = &self.sorted[a0..a1];
-                    for (k, &a) in own.iter().enumerate() {
-                        for &b in &own[k + 1..] {
+                    for a in a0..a1 {
+                        for b in a + 1..a1 {
                             f(a, b);
                         }
                     }
                     // Forward half of the 26 neighbours: the next cell in x,
-                    // then the whole row z+1 (three cells), then the nine of
-                    // row y+1 .. as contiguous x-runs.
+                    // the row y+1, then the nine of plane z+1, each as a
+                    // contiguous x-run.
                     let mut run = |y2: usize, z2: usize, x0: usize, x1: usize| {
                         let row = self.cell_index([0, y2, z2]);
-                        let (b0, b1) = (
-                            self.start[row + x0] as usize,
-                            self.start[row + x1 + 1] as usize,
-                        );
-                        for &a in own {
-                            for &b in &self.sorted[b0..b1] {
+                        let (b0, b1) = (self.start[row + x0], self.start[row + x1 + 1]);
+                        for a in a0..a1 {
+                            for b in b0..b1 {
                                 f(a, b);
                             }
                         }
@@ -113,12 +136,12 @@ impl Grid {
                     if x + 1 < dx {
                         run(y, z, x + 1, x + 1);
                     }
-                    if z + 1 < dz {
-                        run(y, z + 1, xl, xh);
-                    }
                     if y + 1 < dy {
-                        for z2 in z.saturating_sub(1)..=(z + 1).min(dz - 1) {
-                            run(y + 1, z2, xl, xh);
+                        run(y + 1, z, xl, xh);
+                    }
+                    if z + 1 < dz {
+                        for y2 in y.saturating_sub(1)..=(y + 1).min(dy - 1) {
+                            run(y2, z + 1, xl, xh);
                         }
                     }
                 }

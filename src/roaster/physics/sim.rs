@@ -11,6 +11,17 @@
 use super::geometry::*;
 use super::grid::Grid;
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, TaskPool};
+
+/// Wall clock in ns (test builds: for the stage timings).
+#[cfg(test)]
+pub fn cpu_ns() -> u128 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_nanos()
+}
 
 /// Contacts found for one bean: each is a push-out `Contact` and the velocity
 /// of the collider at that point (zero for fixed parts).
@@ -65,7 +76,7 @@ pub struct Audit {
 
 /// The vessel a [`Sim`] fills: fixed walls and floor, plus one moving part
 /// driven by a single number (the agitator's angle, the gate's slide).
-pub trait Scene {
+pub trait Scene: Sync {
     fn gravity(&self) -> f32 {
         9.81
     }
@@ -117,6 +128,190 @@ pub const INACTIVE: u8 = 0;
 pub const AWAKE: u8 = 1;
 pub const ASLEEP: u8 = 2;
 
+/// One active bean during a sub-step's contact solving. The active beans are
+/// copied into an array in grid-cell order (index = slot), so the passes walk
+/// neighbouring memory and can be split into z-slabs that run in parallel.
+#[derive(Clone, Copy)]
+struct Body {
+    pos: Vec3,
+    prev: Vec3,
+    vel: Vec3,
+    contact: Vec3,
+    imp_n: Vec3,
+    imp_vc: Vec3,
+    r: f32,
+    imp_vn: f32,
+    state: u8,
+    /// Woken during this sub-step's solving (written back to the bean arrays).
+    woke: bool,
+}
+
+/// A pair hit that bounces in `finish_velocities` (slots, then bean ids).
+type PairHit = (u32, u32, Vec3, f32);
+
+/// Beans below this count are solved on one thread.
+const PAR_MIN: usize = 1500;
+/// Slabs the beans are split into when solving in parallel. Fixed (not the
+/// thread count) so the result does not depend on the machine.
+const SLABS: usize = 8;
+
+/// A run of z planes of the grid and the slots in it.
+#[derive(Clone, Copy)]
+struct Slab {
+    z0: usize,
+    z1: usize,
+    lo: usize,
+    hi: usize,
+}
+
+/// What one slab produces while pairs are found and solved.
+#[derive(Default)]
+struct SlabOut {
+    /// Pairs with both beans inside the slab.
+    inner: Vec<(u32, u32)>,
+    /// Pairs reaching into the next slab (solved afterwards, in order).
+    cross: Vec<(u32, u32)>,
+    woken: Vec<u32>,
+    hits: Vec<PairHit>,
+}
+
+/// Runs `f` on every item, on the compute pool when there is more than one.
+fn par_each<T: Send, R: Send + 'static>(
+    items: impl IntoIterator<Item = T>,
+    f: impl Fn(T) -> R + Sync,
+) -> Vec<R> {
+    let mut items: Vec<T> = items.into_iter().collect();
+    if items.len() <= 1 {
+        return items.drain(..).map(&f).collect();
+    }
+    let f = &f;
+    ComputeTaskPool::get_or_init(TaskPool::default).scope(|s| {
+        for it in items {
+            s.spawn(async move { f(it) });
+        }
+    })
+}
+
+fn wake_body(b: &mut Body) {
+    b.state = AWAKE;
+    b.prev = b.pos;
+    b.woke = true;
+}
+
+fn solve_pair(
+    bodies: &mut [Body],
+    base: u32,
+    i: usize,
+    j: usize,
+    first: bool,
+    hits: &mut Vec<PairHit>,
+) {
+    let (bi, bj) = (bodies[i], bodies[j]);
+    if bi.state == ASLEEP && bj.state == ASLEEP {
+        return;
+    }
+    let d = bi.pos - bj.pos;
+    let min = bi.r + bj.r;
+    let d2 = d.length_squared();
+    // Written so that a NaN distance also skips the pair.
+    if d2 >= min * min || d2.is_nan() {
+        return;
+    }
+    let (wi, wj) = (
+        if bi.state == ASLEEP { 0.0 } else { 1.0 },
+        if bj.state == ASLEEP { 0.0 } else { 1.0 },
+    );
+    let dist = d2.sqrt();
+    let n = if dist > 1e-7 { d / dist } else { Vec3::Y };
+    let depth = (min - dist).min(MAX_PUSH);
+    let total = wi + wj;
+    let (mut pi, mut pj) = (
+        bi.pos + n * depth * (wi / total),
+        bj.pos - n * depth * (wj / total),
+    );
+    // Position-level friction on the relative tangential motion.
+    let rel = (pi - bi.prev) - (pj - bj.prev);
+    let tang = rel - n * rel.dot(n);
+    let mag = tang.length();
+    if mag > 1e-9 {
+        let t = tang * (MU_BEAN * depth / mag).min(1.0);
+        pi -= t * (wi / total);
+        pj += t * (wj / total);
+    }
+    bodies[i].pos = pi;
+    bodies[i].contact += n;
+    bodies[j].pos = pj;
+    bodies[j].contact -= n;
+    if first {
+        let vn = (bi.vel - bj.vel).dot(n);
+        if vn < -REST_THRESHOLD {
+            hits.push((base + i as u32, base + j as u32, n, vn));
+        }
+    }
+}
+
+/// Resolve one bean-collider contact; `vc` is the collider's velocity.
+fn apply_contact(b: &mut Body, c: Contact, vc: Vec3, mu: f32, first: bool, dt: f32) {
+    let depth = c.depth.min(MAX_PUSH * 2.0);
+    b.pos += c.normal * depth;
+    let rel = b.pos - b.prev - vc * dt;
+    let tang = rel - c.normal * rel.dot(c.normal);
+    let mag = tang.length();
+    if mag > 1e-9 {
+        b.pos -= tang * (mu * depth / mag).min(1.0);
+    }
+    b.contact += c.normal;
+    if first {
+        let vn = (b.vel - vc).dot(c.normal);
+        if vn < b.imp_vn {
+            b.imp_vn = vn;
+            b.imp_n = c.normal;
+            b.imp_vc = vc;
+        }
+    }
+}
+
+/// Bean-collider projection for the beans of one slab: the moving part
+/// first, then the fixed pan, which is the hard limit and so goes last.
+fn solve_colliders<S: Scene>(scene: &S, bodies: &mut [Body], first: bool, dt: f32) {
+    let top = scene.moving_top();
+    let mut hits = Hits::new();
+    for b in bodies.iter_mut() {
+        if b.state == INACTIVE {
+            continue;
+        }
+        let r = b.r;
+        if b.pos.y <= top {
+            let mut go = true;
+            if b.state == ASLEEP {
+                // A sleeper wakes when a moving part touches (or is about to
+                // leave) it; a part that stands still leaves it alone.
+                hits.n = 0;
+                scene.moving_contacts(b.pos, r + WAKE_MARGIN, &mut hits);
+                if hits.as_slice().iter().any(|h| h.1.length_squared() > 1e-8) {
+                    wake_body(b);
+                } else {
+                    go = false;
+                }
+            }
+            if go {
+                hits.n = 0;
+                scene.moving_contacts(b.pos, r, &mut hits);
+                for (k, &(c, vc)) in hits.as_slice().iter().enumerate() {
+                    apply_contact(b, c, vc, hits.mu[k], first, dt);
+                }
+            }
+        }
+        if b.state == AWAKE {
+            hits.n = 0;
+            scene.static_contacts(b.pos, r, &mut hits);
+            for (k, &(c, vc)) in hits.as_slice().iter().enumerate() {
+                apply_contact(b, c, vc, hits.mu[k], first, dt);
+            }
+        }
+    }
+}
+
 pub struct Sim<S: Scene> {
     pub scene: S,
     pub pos: Vec<Vec3>,
@@ -131,10 +326,16 @@ pub struct Sim<S: Scene> {
     imp_n: Vec<Vec3>,
     imp_vn: Vec<f32>,
     imp_vc: Vec<Vec3>,
-    pair_hits: Vec<(u32, u32, Vec3, f32)>,
+    pair_hits: Vec<PairHit>,
     grid: Grid,
-    /// Bean pairs close enough to touch this sub-step (at least one awake).
-    pairs: Vec<(u32, u32)>,
+    bodies: Vec<Body>,
+    /// Position and radius of each slot, packed for the pair search.
+    cand: Vec<Vec4>,
+    cand_state: Vec<u8>,
+    slabs: Vec<Slab>,
+    outs: Vec<SlabOut>,
+    /// Pairs that cross slabs, in solving order.
+    cross: Vec<(u32, u32)>,
     pub time: f32,
     /// Beans that left through the scene's exit since the last reset.
     pub exited: usize,
@@ -142,6 +343,9 @@ pub struct Sim<S: Scene> {
     safe: Vec<Vec3>,
     /// Beans reset because their position or velocity went NaN or infinite.
     pub nonfinite: usize,
+    /// Per-stage wall time of `substep` (test builds only).
+    #[cfg(test)]
+    pub stage_ns: [u128; 6],
 }
 
 /// Health numbers for the stability checks.
@@ -183,11 +387,18 @@ impl<S: Scene> Sim<S> {
             imp_vc: vec![Vec3::ZERO; n],
             pair_hits: Vec::new(),
             grid: Grid::new(lo, hi, cell),
-            pairs: Vec::new(),
+            bodies: Vec::new(),
+            cand: Vec::new(),
+            cand_state: Vec::new(),
+            slabs: Vec::new(),
+            outs: Vec::new(),
+            cross: Vec::new(),
             time: 0.0,
             exited: 0,
             safe: vec![Vec3::ZERO; n],
             nonfinite: 0,
+            #[cfg(test)]
+            stage_ns: [0; 6],
         }
     }
 
@@ -241,6 +452,20 @@ impl<S: Scene> Sim<S> {
     fn substep(&mut self, dt: f32) {
         let n = self.count();
         let g = self.scene.gravity();
+        #[cfg(test)]
+        let mut t = cpu_ns();
+        #[cfg(test)]
+        macro_rules! lap {
+            ($k:expr) => {{
+                let now = cpu_ns();
+                self.stage_ns[$k] += now - t;
+                t = now;
+            }};
+        }
+        #[cfg(not(test))]
+        macro_rules! lap {
+            ($k:expr) => {};
+        }
         for i in 0..n {
             match self.state[i] {
                 AWAKE => {
@@ -260,21 +485,22 @@ impl<S: Scene> Sim<S> {
                 ASLEEP => self.prev[i] = self.pos[i],
                 _ => continue,
             }
-            self.imp_vn[i] = 0.0;
-            self.contact[i] = Vec3::ZERO;
         }
+        lap!(0);
         self.pair_hits.clear();
         let state = &self.state;
         self.grid.rebuild(&self.pos, |i| state[i] != INACTIVE);
+        self.gather();
+        lap!(1);
         self.find_pairs(dt);
+        lap!(2);
         for it in 0..ITERS {
-            self.solve_pairs(it == 0);
-            // The pan is a hard limit: it is projected last so that crowding
-            // against the arms can never push a bean through the wall.
-            self.solve_colliders(it == 0, dt, true);
-            self.solve_colliders(it == 0, dt, false);
+            self.solve_round(it == 0, dt);
+            lap!(3);
         }
+        self.scatter();
         self.finish_velocities(dt);
+        lap!(5);
     }
 
     /// Puts a bean whose state went NaN or infinite back where it was last
@@ -320,156 +546,188 @@ impl<S: Scene> Sim<S> {
         }
     }
 
-    fn wake(&mut self, i: usize) {
-        self.state[i] = AWAKE;
-        self.still[i] = 0;
-        self.prev[i] = self.pos[i];
+    /// Copies the active beans into slot order and splits them into slabs.
+    fn gather(&mut self) {
+        let order = self.grid.ids();
+        self.bodies.clear();
+        self.cand.clear();
+        self.cand_state.clear();
+        for &id in order {
+            let i = id as usize;
+            self.bodies.push(Body {
+                pos: self.pos[i],
+                prev: self.prev[i],
+                vel: self.vel[i],
+                contact: Vec3::ZERO,
+                imp_n: Vec3::ZERO,
+                imp_vc: Vec3::ZERO,
+                r: self.radius[i],
+                imp_vn: 0.0,
+                state: self.state[i],
+                woke: false,
+            });
+            self.cand.push(self.pos[i].extend(self.radius[i]));
+            self.cand_state.push(self.state[i]);
+        }
+        // Slabs of about equal bean count, cut at z planes.
+        let n = order.len();
+        let planes = self.grid.planes();
+        let want = if n >= PAR_MIN { SLABS } else { 1 };
+        self.slabs.clear();
+        let mut z0 = 0;
+        for k in 1..=want {
+            let mut z1 = z0;
+            if k == want {
+                z1 = planes;
+            } else {
+                while z1 < planes && self.grid.plane_start(z1) < n * k / want {
+                    z1 += 1;
+                }
+            }
+            if z1 > z0 {
+                self.slabs.push(Slab {
+                    z0,
+                    z1,
+                    lo: self.grid.plane_start(z0),
+                    hi: self.grid.plane_start(z1),
+                });
+                z0 = z1;
+            }
+        }
+        if self.outs.len() < self.slabs.len() {
+            self.outs.resize_with(self.slabs.len(), SlabOut::default);
+        }
+    }
+
+    /// Writes the solved positions and contact data back by bean id.
+    fn scatter(&mut self) {
+        let order = self.grid.ids();
+        for (b, &id) in self.bodies.iter().zip(order) {
+            let i = id as usize;
+            self.pos[i] = b.pos;
+            self.contact[i] = b.contact;
+            self.imp_vn[i] = b.imp_vn;
+            if b.imp_vn < 0.0 {
+                self.imp_n[i] = b.imp_n;
+                self.imp_vc[i] = b.imp_vc;
+            }
+            if b.woke {
+                self.state[i] = AWAKE;
+                self.still[i] = 0;
+                self.prev[i] = b.pos;
+            }
+        }
     }
 
     /// Lists the pairs that overlap or nearly do, once per sub-step, so the
     /// projection rounds only walk real contacts instead of every neighbour
-    /// the grid offers.
+    /// the grid offers. Pairs are slots; one list per slab, so slabs can be
+    /// searched and later solved in parallel.
     fn find_pairs(&mut self, dt: f32) {
-        let mut pairs = std::mem::take(&mut self.pairs);
-        pairs.clear();
-        let mut woken: Vec<u32> = Vec::new();
-        let (pos, prev, radius, state) = (&self.pos, &self.prev, &self.radius, &self.state);
-        let wake_step = WAKE_SPEED * dt;
-        self.grid.for_each_pair(|a, b| {
-            let (i, j) = (a as usize, b as usize);
-            let (si, sj) = (state[i], state[j]);
-            if si == ASLEEP && sj == ASLEEP {
-                return;
-            }
-            let reach = radius[i] + radius[j] + PAIR_MARGIN;
-            if pos[i].distance_squared(pos[j]) >= reach * reach {
-                return;
-            }
-            // A sleeper wakes as soon as a close neighbour is really moving,
-            // so a pile never hangs in the air when its support falls away.
-            if si == ASLEEP && (pos[j] - prev[j]).length_squared() > wake_step * wake_step {
-                woken.push(a);
-            } else if sj == ASLEEP && (pos[i] - prev[i]).length_squared() > wake_step * wake_step {
-                woken.push(b);
-            }
-            pairs.push((a, b));
-        });
-        for i in woken {
-            self.wake(i as usize);
-        }
-        self.pairs = pairs;
-    }
-
-    fn solve_pairs(&mut self, first: bool) {
-        let pairs = std::mem::take(&mut self.pairs);
-        for &(i, j) in &pairs {
-            self.pair(i as usize, j as usize, first);
-        }
-        self.pairs = pairs;
-    }
-
-    fn pair(&mut self, i: usize, j: usize, first: bool) {
-        if self.state[i] == ASLEEP && self.state[j] == ASLEEP {
-            return;
-        }
-        let d = self.pos[i] - self.pos[j];
-        let min = self.radius[i] + self.radius[j];
-        let d2 = d.length_squared();
-        // Written so that a NaN distance also skips the pair.
-        if d2 >= min * min || d2.is_nan() {
-            return;
-        }
-        let (wi, wj) = (
-            if self.state[i] == ASLEEP { 0.0 } else { 1.0 },
-            if self.state[j] == ASLEEP { 0.0 } else { 1.0 },
-        );
-        let dist = d2.sqrt();
-        let n = if dist > 1e-7 { d / dist } else { Vec3::Y };
-        let depth = (min - dist).min(MAX_PUSH);
-        let total = wi + wj;
-        self.pos[i] += n * depth * (wi / total);
-        self.pos[j] -= n * depth * (wj / total);
-        // Position-level friction on the relative tangential motion.
-        let rel = (self.pos[i] - self.prev[i]) - (self.pos[j] - self.prev[j]);
-        let tang = rel - n * rel.dot(n);
-        let mag = tang.length();
-        if mag > 1e-9 {
-            let t = tang * (MU_BEAN * depth / mag).min(1.0);
-            self.pos[i] -= t * (wi / total);
-            self.pos[j] += t * (wj / total);
-        }
-        self.contact[i] += n;
-        self.contact[j] -= n;
-        if first {
-            let vn = (self.vel[i] - self.vel[j]).dot(n);
-            if vn < -REST_THRESHOLD {
-                self.pair_hits.push((i as u32, j as u32, n, vn));
-            }
-        }
-    }
-
-    fn solve_colliders(&mut self, first: bool, dt: f32, moving: bool) {
-        let top = self.scene.moving_top();
-        let mut hits = Hits::new();
-        for i in 0..self.count() {
-            let state = self.state[i];
-            if state == INACTIVE {
-                continue;
-            }
-            let r = self.radius[i];
-            if !moving {
-                if state != AWAKE {
-                    continue;
+        let wake_step2 = (WAKE_SPEED * dt) * (WAKE_SPEED * dt);
+        let (grid, cand, cand_state, bodies) =
+            (&self.grid, &self.cand, &self.cand_state, &self.bodies);
+        let jobs = self.slabs.iter().zip(self.outs.iter_mut());
+        par_each(jobs, |(slab, out)| {
+            out.inner.clear();
+            out.cross.clear();
+            out.woken.clear();
+            let hi = slab.hi as u32;
+            grid.for_each_slot_pair(slab.z0, slab.z1, |a, b| {
+                let (i, j) = (a as usize, b as usize);
+                let (si, sj) = (cand_state[i], cand_state[j]);
+                if si == ASLEEP && sj == ASLEEP {
+                    return;
                 }
-                hits.n = 0;
-                self.scene.static_contacts(self.pos[i], r, &mut hits);
-                for (k, &(c, vc)) in hits.as_slice().iter().enumerate() {
-                    self.apply(i, c, vc, hits.mu[k], first, dt);
+                let (ci, cj) = (cand[i], cand[j]);
+                let reach = ci.w + cj.w + PAIR_MARGIN;
+                if (ci - cj).truncate().length_squared() >= reach * reach {
+                    return;
                 }
-                continue;
-            }
-            if self.pos[i].y > top {
-                continue;
-            }
-            if state == ASLEEP {
-                // A sleeper wakes when a moving part touches (or is about to
-                // leave) it; a part that stands still leaves it alone.
-                hits.n = 0;
-                self.scene
-                    .moving_contacts(self.pos[i], r + WAKE_MARGIN, &mut hits);
-                if hits.as_slice().iter().any(|h| h.1.length_squared() > 1e-8) {
-                    self.wake(i);
+                // A sleeper wakes as soon as a close neighbour is really
+                // moving, so a pile never hangs in the air when its support
+                // falls away.
+                let moving =
+                    |k: usize| (bodies[k].pos - bodies[k].prev).length_squared() > wake_step2;
+                if si == ASLEEP && moving(j) {
+                    out.woken.push(a);
+                } else if sj == ASLEEP && moving(i) {
+                    out.woken.push(b);
+                }
+                if b < hi {
+                    out.inner.push((a, b));
                 } else {
-                    continue;
+                    out.cross.push((a, b));
                 }
+            });
+        });
+        self.cross.clear();
+        for out in &mut self.outs[..self.slabs.len()] {
+            for &k in &out.woken {
+                wake_body(&mut self.bodies[k as usize]);
             }
-            hits.n = 0;
-            self.scene.moving_contacts(self.pos[i], r, &mut hits);
-            for (k, &(c, vc)) in hits.as_slice().iter().enumerate() {
-                self.apply(i, c, vc, hits.mu[k], first, dt);
-            }
+            self.cross.extend_from_slice(&out.cross);
         }
     }
 
-    /// Resolve one bean-collider contact; `vc` is the collider's velocity.
-    fn apply(&mut self, i: usize, c: Contact, vc: Vec3, mu: f32, first: bool, dt: f32) {
-        let depth = c.depth.min(MAX_PUSH * 2.0);
-        self.pos[i] += c.normal * depth;
-        let rel = self.pos[i] - self.prev[i] - vc * dt;
-        let tang = rel - c.normal * rel.dot(c.normal);
-        let mag = tang.length();
-        if mag > 1e-9 {
-            self.pos[i] -= tang * (mu * depth / mag).min(1.0);
+    /// Splits the bodies into one mutable slice per slab.
+    fn slab_slices<'a>(slabs: &[Slab], mut rest: &'a mut [Body]) -> Vec<&'a mut [Body]> {
+        let mut out = Vec::with_capacity(slabs.len());
+        for s in slabs {
+            let (head, tail) = rest.split_at_mut(s.hi - s.lo);
+            out.push(head);
+            rest = tail;
         }
-        self.contact[i] += c.normal;
+        out
+    }
+
+    /// One projection round: bean-bean pairs, then the colliders.
+    fn solve_round(&mut self, first: bool, dt: f32) {
+        let slabs = &self.slabs;
+        let jobs = Self::slab_slices(slabs, &mut self.bodies)
+            .into_iter()
+            .zip(slabs.iter().zip(self.outs.iter_mut()));
+        par_each(jobs, |(bodies, (slab, out))| {
+            out.hits.clear();
+            let base = slab.lo as u32;
+            for &(a, b) in &out.inner {
+                solve_pair(
+                    bodies,
+                    base,
+                    (a - base) as usize,
+                    (b - base) as usize,
+                    first,
+                    &mut out.hits,
+                );
+            }
+        });
+        // Pairs between slabs, in order, once the slabs are done.
+        let mut cross_hits = Vec::new();
+        for &(a, b) in &self.cross {
+            solve_pair(
+                &mut self.bodies,
+                0,
+                a as usize,
+                b as usize,
+                first,
+                &mut cross_hits,
+            );
+        }
         if first {
-            let vn = (self.vel[i] - vc).dot(c.normal);
-            if vn < self.imp_vn[i] {
-                self.imp_vn[i] = vn;
-                self.imp_n[i] = c.normal;
-                self.imp_vc[i] = vc;
+            let order = self.grid.ids();
+            self.pair_hits.clear();
+            let all = self.outs[..self.slabs.len()]
+                .iter()
+                .flat_map(|o| o.hits.iter())
+                .chain(cross_hits.iter());
+            for &(a, b, n, vn) in all {
+                self.pair_hits
+                    .push((order[a as usize], order[b as usize], n, vn));
             }
         }
+        let scene = &self.scene;
+        let jobs = Self::slab_slices(&self.slabs, &mut self.bodies);
+        par_each(jobs, |bodies| solve_colliders(scene, bodies, first, dt));
     }
 
     fn finish_velocities(&mut self, dt: f32) {
@@ -753,16 +1011,33 @@ mod tests {
                 phi += 0.9 * dt;
                 s.step(dt, phi);
             }
-            let t0 = std::time::Instant::now();
+            s.stage_ns = [0; 6];
+            let t0 = cpu_ns();
             let steps = 256;
+            let mut each = Vec::new();
             for _ in 0..steps {
                 phi += 0.9 * dt;
+                let a = cpu_ns();
                 s.step(dt, phi);
+                each.push((cpu_ns() - a) as f64 / 1e6);
             }
+            each.sort_by(f64::total_cmp);
+            println!(
+                "STEPMS median={:.2} min={:.2} p90={:.2}",
+                each[steps / 2],
+                each[0],
+                each[steps * 9 / 10]
+            );
             let r = s.report();
+            let st: Vec<String> = s
+                .stage_ns
+                .iter()
+                .map(|x| format!("{:.3}", *x as f64 / 1e6 / steps as f64))
+                .collect();
+            println!("STAGES move,gather,pairs,rounds,-,finish ms/step: {st:?}");
             println!(
                 "BENCHSIM n={n} ms/step={:.2} awake={} asleep={}",
-                t0.elapsed().as_secs_f64() * 1000.0 / steps as f64,
+                (cpu_ns() - t0) as f64 / 1e6 / steps as f64,
                 r.active - r.asleep,
                 r.asleep
             );
