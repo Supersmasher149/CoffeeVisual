@@ -5,7 +5,7 @@
 //! environment variable `COFFEEVISUAL_SHOTS=<dir>` makes the app save a
 //! screenshot of each standard view into `<dir>` and exit.
 
-use super::look;
+use super::{look, station};
 use bevy::camera::RenderTarget;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
@@ -48,6 +48,7 @@ pub fn headless() -> bool {
         _ => {
             env_on("COFFEEVISUAL_BENCH")
                 || env_on("COFFEEVISUAL_RECORD")
+                || env_on("COFFEEVISUAL_STATIONS")
                 || env_on("COFFEEVISUAL_SHOTS")
         }
     }
@@ -94,7 +95,18 @@ impl Plugin for DemoPlugin {
                 Startup,
                 ((look::spawn_stage, spawn_camera).chain(), setup_shots),
             )
-            .add_systems(Update, (orbit_input, orbit_apply, run_shots).chain());
+            .add_systems(
+                Update,
+                (
+                    station::station_input,
+                    orbit_input,
+                    station::fly,
+                    orbit_apply,
+                    run_shots,
+                )
+                    .chain(),
+            );
+        station::add(app);
         if self.headless {
             // Created here, not in a Startup system, so every system can rely on it.
             let size = headless_size();
@@ -158,10 +170,10 @@ impl CameraView {
 /// Orbit camera state. `yaw` 0 looks at the roaster's front from +Z.
 #[derive(Component)]
 pub(super) struct OrbitCamera {
-    focus: Vec3,
-    yaw: f32,
-    pitch: f32,
-    radius: f32,
+    pub(super) focus: Vec3,
+    pub(super) yaw: f32,
+    pub(super) pitch: f32,
+    pub(super) radius: f32,
     target_yaw: f32,
     target_pitch: f32,
     target_radius: f32,
@@ -192,16 +204,7 @@ fn spawn_camera(
             ..default()
         }),
         Transform::default(),
-        OrbitCamera {
-            focus: FOCUS,
-            yaw,
-            pitch,
-            radius,
-            target_yaw: yaw,
-            target_pitch: pitch,
-            target_radius: radius,
-            target_focus: FOCUS,
-        },
+        OrbitCamera::new(FOCUS, yaw, pitch, radius),
     ));
     look::camera_look(&mut camera, &settings, env.map(|e| e.0.clone()));
     // Headless: the only difference is the render target. Every other camera setting
@@ -213,6 +216,19 @@ fn spawn_camera(
 }
 
 impl OrbitCamera {
+    pub(super) fn new(focus: Vec3, yaw: f32, pitch: f32, radius: f32) -> Self {
+        Self {
+            focus,
+            yaw,
+            pitch,
+            radius,
+            target_yaw: yaw,
+            target_pitch: pitch,
+            target_radius: radius,
+            target_focus: focus,
+        }
+    }
+
     /// Jumps straight to a view (used by the cycle's recording mode).
     pub(super) fn set_view(&mut self, yaw: f32, pitch: f32, radius: f32, focus: Vec3) {
         (self.yaw, self.target_yaw) = (yaw, yaw);
@@ -226,21 +242,29 @@ fn wrap_angle(a: f32) -> f32 {
     (a + PI).rem_euclid(TAU) - PI
 }
 
+#[allow(clippy::too_many_arguments)]
 fn orbit_input(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     ui: Res<crate::ui::UiPointer>,
+    rig: Res<station::CameraRig>,
     mut requests: MessageReader<CameraView>,
     mut cams: Query<&mut OrbitCamera>,
 ) {
+    // At a station (and during a fly-over) orbit, zoom and the view keys are off;
+    // a view key there has already switched to Photo mode (`station_input`).
+    let locked = rig.locked();
     let mut views: Vec<CameraView> = requests.read().copied().collect();
     views.extend(
         CameraView::ALL
             .into_iter()
             .filter(|v| keys.just_pressed(v.key())),
     );
+    if locked {
+        return;
+    }
     for mut c in &mut cams {
         // A drag that started on a panel or button must not orbit, nor must
         // scrolling over one zoom.
@@ -278,7 +302,14 @@ fn orbit_input(
     }
 }
 
-fn orbit_apply(time: Res<Time>, mut cams: Query<(&mut OrbitCamera, &mut Transform)>) {
+fn orbit_apply(
+    time: Res<Time>,
+    rig: Res<station::CameraRig>,
+    mut cams: Query<(&mut OrbitCamera, &mut Transform)>,
+) {
+    if rig.flying() {
+        return; // the fly-over writes the camera itself
+    }
     let k = 1.0 - (-12.0 * time.delta_secs()).exp();
     for (mut c, mut t) in &mut cams {
         c.yaw += (c.target_yaw - c.yaw) * k;

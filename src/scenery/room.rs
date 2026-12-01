@@ -141,7 +141,7 @@ pub fn pallet_bays() -> Vec<(Vec2, Vec2)> {
 
 #[cfg(test)]
 /// World-space (min, max) of the roaster (with the cyclone), from its parts.
-pub(super) fn machine_bounds() -> (Vec3, Vec3) {
+pub(crate) fn machine_bounds() -> (Vec3, Vec3) {
     let specs = crate::roaster::parts::build_parts();
     let mut world: Vec<Mat4> = Vec::new();
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));

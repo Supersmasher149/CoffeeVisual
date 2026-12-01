@@ -68,11 +68,11 @@ impl BarAction {
         match self {
             Self::Next => "Enter",
             Self::Abort => "Esc",
-            Self::Hopper => "1",
-            Self::Discharge => "2",
-            Self::Trier => "3",
-            Self::Drum => "4",
-            Self::Agitator => "5",
+            Self::Hopper => "Z",
+            Self::Discharge => "X",
+            Self::Trier => "C",
+            Self::Drum => "V",
+            Self::Agitator => "N",
             Self::EStop => "Space",
             Self::Reset => "Backspace",
             Self::View(CameraView::Front) => "F",
@@ -299,9 +299,12 @@ mod tests {
 
     #[test]
     fn key_hints_match_the_bindings() {
-        // Machine keys 1..=5 in order, as the keyboard handler maps them.
-        let digits: Vec<_> = BarAction::MACHINE.iter().map(|a| a.key()).collect();
-        assert_eq!(digits, ["1", "2", "3", "4", "5"]);
+        // The machine keys, in order, as the keyboard handler maps them.
+        for (action, (key, cmd)) in BarAction::MACHINE.iter().zip(crate::roaster::PART_KEYS) {
+            let letter = format!("{key:?}").replace("Key", "");
+            assert_eq!(action.key(), letter, "{action:?}");
+            assert_eq!(action.dispatch(), Dispatch::Roaster(cmd), "{action:?}");
+        }
         for v in CameraView::ALL {
             let letter = format!("{:?}", v.key()).replace("Key", "");
             assert_eq!(BarAction::View(v).key(), letter, "{v:?}");

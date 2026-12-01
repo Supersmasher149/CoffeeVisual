@@ -12,11 +12,11 @@
 //! The brick textures are in `roaster/textures.rs` and are only built when the room
 //! is first switched on.
 
-mod extras;
+pub(crate) mod extras;
 mod geom;
 mod pallet;
-mod props;
-mod room;
+pub(crate) mod props;
+pub(crate) mod room;
 mod sack;
 mod textures;
 

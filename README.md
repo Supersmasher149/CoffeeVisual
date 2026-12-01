@@ -25,16 +25,20 @@ The control bar along the bottom has a button for every key below, and the strip
 
 | Keys | What they do |
 | --- | --- |
-| Left-drag, scroll | Orbit the camera, zoom |
-| `F` `B` `L` `R` | Front, back, left and right views |
-| `T`, `G` | Three-quarter view, fly in to the coffee bean |
+| `1` `2` `3` `4` `5` | Fly to a station: Buy, Roast, Bench, Cupping, Room (the station tabs under the top strip do the same). Orbit and zoom are locked at a station. |
+| `Tab` | Next station |
+| `P` | Photo mode (free camera); `P` again goes back to the last station |
+| Any key or click | Skips a fly-over (Settings has a "Reduce motion" switch that makes moves a short fade) |
+| Left-drag, scroll | Orbit the camera, zoom (Photo mode) |
+| `F` `B` `L` `R` | Front, back, left and right views (Photo mode; at a station they switch to it) |
+| `T`, `G` | Three-quarter view, fly in to the coffee bean (Photo mode) |
 | Click a part or console button | Toggle it |
-| `1` `2` `3` `4` `5` | Hopper gate, discharge gate, trier, drum motor, agitator motor |
+| `Z` `X` `C` `V` `N` | Hopper gate, discharge gate, trier, drum motor, agitator motor |
 | `Space` | Emergency stop (stops drum and agitator, closes both gates) |
 | `Backspace` | Reset the machine to its startup state |
 | `Enter` | Start the roast, skip to the next phase, or start a new roast after Done |
 | `Esc` | Abort the roast (with an emergency stop); closes the help panel first if it is open |
-| `S` | Settings pop-up: bean count, bean physics, demo speed (6x to 48x), roastery scenery on/off, FPS counter, help hint. Bean count and physics change only in Idle or Done. |
+| `S` | Settings pop-up: bean count, bean physics, demo speed (6x to 48x), roastery scenery on/off, reduce motion, FPS counter, help hint. Bean count and physics change only in Idle or Done. |
 | `F3` | Show or hide the FPS counter |
 | `H` | Help |
 
