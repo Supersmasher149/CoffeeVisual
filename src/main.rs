@@ -4,6 +4,7 @@ mod bag;
 mod bean;
 mod fps;
 mod roaster;
+mod scenery;
 mod ui;
 mod util;
 
@@ -47,5 +48,6 @@ pub(crate) fn add_game(app: &mut App, headless: bool) {
     app.add_plugins(roaster::RoasterPlugin { headless })
         .add_plugins(bag::BagPlugin)
         .add_plugins(ui::UiPlugin)
-        .add_plugins(bean::BeanPlugin);
+        .add_plugins(bean::BeanPlugin)
+        .add_plugins(scenery::ScenePlugin);
 }

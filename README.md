@@ -34,7 +34,7 @@ The control bar along the bottom has a button for every key below, and the strip
 | `Backspace` | Reset the machine to its startup state |
 | `Enter` | Start the roast, skip to the next phase, or start a new roast after Done |
 | `Esc` | Abort the roast (with an emergency stop); closes the help panel first if it is open |
-| `S` | Settings pop-up: bean count, bean physics, demo speed (6x to 48x), FPS counter, help hint. Bean count and physics change only in Idle or Done. |
+| `S` | Settings pop-up: bean count, bean physics, demo speed (6x to 48x), roastery scenery on/off, FPS counter, help hint. Bean count and physics change only in Idle or Done. |
 | `F3` | Show or hide the FPS counter |
 | `H` | Help |
 

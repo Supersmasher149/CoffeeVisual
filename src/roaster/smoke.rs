@@ -129,6 +129,28 @@ fn app_builds_and_runs() {
     assert_eq!(phase(&app), RoastPhase::Idle);
 }
 
+/// The room is built under one root, and the pop-up's request removes and restores it.
+#[test]
+fn scenery_room_toggles() {
+    use crate::scenery::{Scenery, SceneryRequest, SceneryRoot};
+    let mut app = app(false);
+    app.world_mut().insert_resource(Scenery(true));
+    run(&mut app, 5);
+    let roots = |app: &mut App| {
+        app.world_mut()
+            .query_filtered::<Entity, With<SceneryRoot>>()
+            .iter(app.world())
+            .count()
+    };
+    assert_eq!(roots(&mut app), 1, "room spawned");
+    app.world_mut().write_message(SceneryRequest(false));
+    run(&mut app, 3);
+    assert_eq!(roots(&mut app), 0, "room removed");
+    app.world_mut().write_message(SceneryRequest(true));
+    run(&mut app, 3);
+    assert_eq!(roots(&mut app), 1, "room restored");
+}
+
 /// Idle → Preheat → Charge → Roast → Drop → Cool → Done → Idle at 48x, with the
 /// beans back on their starting pile at the end.
 #[test]
