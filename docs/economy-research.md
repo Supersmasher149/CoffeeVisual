@@ -1,6 +1,6 @@
 # Roastery economy research
 
-*Research for a possible "run a small roastery" game on top of CoffeeVisual. Written 30 November 2026. This is the business and economy layer only; the general gameplay survey (roasting as a skill, similar games, loop candidates) is the job of the parallel "Gameplay loop research" task (`docs/gameplay-research.md`, not on main when this was written; cross-reference it once it lands). Nothing here changes code.*
+*Research for a possible "run a small roastery" game on top of CoffeeVisual. Written 30 November 2026. This is the business and economy layer only; the general gameplay survey (roasting as a skill, similar games, loop candidates) is the job of the parallel "Gameplay loop research" task ([`docs/gameplay-research.md`](gameplay-research.md): section 1 on roasting as a skill and loop candidate B, the small roastery business, which this document develops in depth). Nothing here changes code.*
 
 **How to read the numbers.** Real-world figures are dated and linked in the Sources section. Where I could not find a reliable public figure (packaging cost per bag, gas per batch, Probat-specific throughput) I say so and mark the value as an **assumption**. Game numbers in sections 3 and 4 are deliberately simplified and tuned for fun, not accuracy.
 
@@ -284,7 +284,7 @@ Build only this:
 - Packaging cost per bag, gas per batch and Probat-specific throughput are assumptions.
 - The margin benchmarks come from vendor blogs citing SCA data; I could not check the primary report.
 - A few futures-price reports are undated; treat them as 2026 indicative figures.
-- To cross-reference once it lands: `docs/gameplay-research.md` (the roasting-skill loop that defines `roast_quality`).
+- `roast_quality` should come from the roasting-skill model in [`docs/gameplay-research.md`](gameplay-research.md) (section 1, "How a roast is judged"); the equations here only need a 0 to 1 number from it.
 
 ---
 
