@@ -1,7 +1,8 @@
 //! The roastery room around the machine: two exposed-brick walls in a corner (a
 //! cutaway diorama, drawn from the inside only), steel ceiling beams, the cyclone's
-//! galvanised exhaust duct, pendant lamps and a cool window light. All of it is
-//! procedural and static.
+//! galvanised exhaust duct, pendant lamps, a cool window light, and jute coffee sacks
+//! stacked on wooden pallets (`props.rs`, `pallet.rs`, `sack.rs`, `textures.rs`). All
+//! of it is procedural and static.
 //!
 //! `room.rs` holds the layout as plain data (unit-tested), `geom.rs` the mesh
 //! helpers, this file turns them into entities. Everything hangs under one
