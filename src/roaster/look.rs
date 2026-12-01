@@ -114,10 +114,10 @@ pub(super) fn spawn_stage(
             ..default()
         },
         CascadeShadowConfigBuilder {
-            num_cascades: 4,
+            num_cascades: 3,
             minimum_distance: 0.1,
             maximum_distance: 14.0,
-            first_cascade_far_bound: 1.0,
+            first_cascade_far_bound: 1.5,
             overlap_proportion: 0.3,
         }
         .build(),
