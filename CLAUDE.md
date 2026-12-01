@@ -20,7 +20,7 @@ The project is MIT licensed (`LICENSE`) and `README.md` is the public GitHub fro
 - Format: `cargo fmt`
 - Tests: `cargo test`, or a subset with `cargo test <name>` (for example `cargo test roaster`).
 
-The first build compiles all of Bevy and takes several minutes. `Cargo.toml` sets `opt-level = 3` for dependencies and `opt-level = 1` for this crate in the dev profile, so later rebuilds stay fast and the app runs at a usable frame rate without `--release`.
+The first build compiles all of Bevy and takes several minutes. `Cargo.toml` sets `opt-level = 3` for dependencies and `opt-level = 3` for this crate in the dev profile, so later rebuilds stay fast and the app runs at a usable frame rate without `--release`.
 
 ## CI
 
