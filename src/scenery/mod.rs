@@ -12,6 +12,7 @@
 //! The brick textures are in `roaster/textures.rs` and are only built when the room
 //! is first switched on.
 
+mod extras;
 mod geom;
 mod pallet;
 mod props;
@@ -19,8 +20,11 @@ mod room;
 mod sack;
 mod textures;
 
-use crate::roaster::textures::{BRICK_TILE_H, BRICK_TILE_W, brick_maps};
+use crate::roaster::textures::{
+    BRICK_TILE_H, BRICK_TILE_W, brick_maps, brushed_metal_roughness, kraft_paper,
+};
 use bevy::light::{DirectionalLight, GeneratedEnvironmentMapLight, NotShadowCaster};
+use bevy::math::Affine2;
 use bevy::prelude::*;
 use geom::{Quads, cuboid, merged};
 use room::*;
@@ -138,6 +142,8 @@ struct RoomAssets {
     wood: Handle<StandardMaterial>,
     /// One jute material per print variant.
     sacks: Vec<Handle<StandardMaterial>>,
+    /// The finishing props' materials, indexed by `extras::Mat`.
+    extra: Vec<Handle<StandardMaterial>>,
 }
 
 const WARM: Color = Color::srgb(1.0, 0.52, 0.2);
@@ -160,7 +166,7 @@ fn build_assets(
     images: &mut Assets<Image>,
 ) -> RoomAssets {
     let maps = brick_maps(1024);
-    RoomAssets {
+    let mut assets = RoomAssets {
         brick: materials.add(StandardMaterial {
             base_color: Color::WHITE,
             base_color_texture: Some(images.add(maps.color)),
@@ -202,7 +208,109 @@ fn build_assets(
                 })
             })
             .collect(),
-    }
+        extra: Vec::new(),
+    };
+    assets.extra = extra_materials(&assets, materials, images);
+    assets
+}
+
+/// Procedural stainless, kraft, tape and paper textures plus flat colours for the
+/// props in `extras.rs`; the steel, galvanised and chrome ones reuse the room's.
+fn extra_materials(
+    a: &RoomAssets,
+    materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+) -> Vec<Handle<StandardMaterial>> {
+    use extras::Mat;
+    let brushed = images.add(brushed_metal_roughness(256));
+    let kraft = images.add(kraft_paper(256));
+    let wood = materials
+        .get(&a.wood)
+        .and_then(|m| m.base_color_texture.clone());
+    let tape = images.add(textures::hazard_tape(128));
+    let log = images.add(textures::roast_log(256));
+    let paper = |c: Color| StandardMaterial {
+        base_color_texture: Some(kraft.clone()),
+        uv_transform: Affine2::from_scale(Vec2::new(4.0, 3.0)),
+        reflectance: 0.08,
+        ..pbr(c, 0.95, 0.0)
+    };
+    let beans = |c: Color, rough: f32| StandardMaterial {
+        reflectance: 0.3,
+        ..pbr(c, rough, 0.0)
+    };
+    Mat::ALL
+        .iter()
+        .map(|m| {
+            let mat = match m {
+                Mat::Frame => return a.steel.clone(),
+                Mat::Galv => return a.galvanised.clone(),
+                Mat::Chrome => return a.clamp.clone(),
+                Mat::Stainless => StandardMaterial {
+                    metallic_roughness_texture: Some(brushed.clone()),
+                    ..pbr(Color::srgb(0.72, 0.73, 0.75), 0.9, 0.3)
+                },
+                Mat::Plank => StandardMaterial {
+                    base_color_texture: wood.clone(),
+                    uv_transform: Affine2::from_scale(Vec2::new(1.4, 0.7)),
+                    reflectance: 0.25,
+                    ..pbr(Color::WHITE, 0.82, 0.0)
+                },
+                Mat::Hardboard => pbr(Color::srgb(0.33, 0.21, 0.12), 0.9, 0.0),
+                Mat::Kraft => paper(Color::WHITE),
+                Mat::Bag0 => paper(Color::WHITE),
+                Mat::Bag1 => paper(Color::srgb(0.3, 0.28, 0.27)),
+                Mat::Bag2 => paper(Color::srgb(0.98, 0.55, 0.42)),
+                Mat::Cream => pbr(Color::srgb(0.9, 0.88, 0.82), 0.35, 0.0),
+                Mat::Glass => StandardMaterial {
+                    alpha_mode: AlphaMode::Blend,
+                    reflectance: 0.3,
+                    specular_tint: Color::WHITE,
+                    ..pbr(Color::srgba(0.5, 0.6, 0.62, 0.09), 0.05, 0.0)
+                },
+                // Green, light, medium, medium-dark and dark roast.
+                Mat::Bean0 => beans(Color::srgb(0.42, 0.48, 0.3), 0.8),
+                Mat::Bean1 => beans(Color::srgb(0.62, 0.37, 0.15), 0.7),
+                Mat::Bean2 => beans(Color::srgb(0.36, 0.2, 0.1), 0.6),
+                Mat::Bean3 => beans(Color::srgb(0.2, 0.11, 0.06), 0.5),
+                Mat::Bean4 => beans(Color::srgb(0.09, 0.055, 0.04), 0.4),
+                Mat::TinRed => pbr(Color::srgb(0.5, 0.09, 0.07), 0.35, 0.6),
+                Mat::TinCream => pbr(Color::srgb(0.78, 0.72, 0.56), 0.4, 0.5),
+                Mat::Red => StandardMaterial {
+                    clearcoat: 0.5,
+                    clearcoat_perceptual_roughness: 0.3,
+                    ..pbr(Color::srgb(0.6, 0.03, 0.03), 0.3, 0.1)
+                },
+                Mat::Rubber => pbr(Color::srgb(0.02, 0.02, 0.022), 0.85, 0.0),
+                Mat::Display => StandardMaterial {
+                    emissive: LinearRgba::new(0.3, 2.0, 0.6, 1.0),
+                    ..pbr(Color::BLACK, 0.4, 0.0)
+                },
+                Mat::Coffee => StandardMaterial {
+                    reflectance: 0.5,
+                    ..pbr(Color::srgb(0.04, 0.025, 0.015), 0.08, 0.0)
+                },
+                Mat::Paper => StandardMaterial {
+                    base_color_texture: Some(log.clone()),
+                    ..pbr(Color::WHITE, 0.85, 0.0)
+                },
+                Mat::Tape => StandardMaterial {
+                    base_color_texture: Some(tape.clone()),
+                    ..pbr(Color::WHITE, 0.6, 0.0)
+                },
+                Mat::Stain => StandardMaterial {
+                    alpha_mode: AlphaMode::Blend,
+                    reflectance: 0.5,
+                    ..pbr(Color::srgba(0.01, 0.008, 0.005, 0.55), 0.2, 0.0)
+                },
+                Mat::Drain => pbr(Color::srgb(0.01, 0.01, 0.012), 0.9, 0.0),
+                Mat::Panel => pbr(Color::srgb(0.5, 0.52, 0.5), 0.55, 0.15),
+                Mat::Blue => pbr(Color::srgb(0.04, 0.14, 0.6), 0.45, 0.0),
+                Mat::Straw => pbr(Color::srgb(0.62, 0.48, 0.22), 0.95, 0.0),
+            };
+            materials.add(mat)
+        })
+        .collect()
 }
 
 fn sync_room(
@@ -611,6 +719,36 @@ fn spawn_props(commands: &mut Commands, meshes: &mut Assets<Mesh>, root: Entity,
     }
 }
 
+/// The finishing props: all their pieces are merged per material, so they are a
+/// few dozen draws; the three retail bags share the pouch mesh. Only the big steel
+/// and cardboard pieces cast shadows.
+fn spawn_extras(commands: &mut Commands, meshes: &mut Assets<Mesh>, root: Entity, a: &RoomAssets) {
+    let (parts, bags) = extras::merge_by_material(extras::layout());
+    for (mat, shadow, mesh) in parts {
+        let name = format!("Extras{mat:?}");
+        part(
+            commands,
+            meshes,
+            root,
+            &name,
+            mesh,
+            &a.extra[mat as usize],
+            shadow,
+        );
+    }
+    let bag = meshes.add(crate::bag::coffee_bag_mesh(40, 28));
+    for p in bags {
+        commands.spawn((
+            Name::new(p.name),
+            Mesh3d(bag.clone()),
+            MeshMaterial3d(a.extra[p.mat as usize].clone()),
+            p.at,
+            NotShadowCaster,
+            ChildOf(root),
+        ));
+    }
+}
+
 fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, a: &RoomAssets) {
     let root = commands
         .spawn((
@@ -814,6 +952,7 @@ fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, a: &RoomAssets
     }
 
     spawn_props(commands, meshes, root, a);
+    spawn_extras(commands, meshes, root, a);
 
     // The window: a cool wash from the left wall into the room.
     commands.spawn((
