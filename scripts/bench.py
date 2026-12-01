@@ -133,6 +133,8 @@ def aggregate(runs):
         row[k] = median([r.get(k) for r in runs])
     rss = [r.get("peak_rss_mb") for r in runs if r.get("peak_rss_mb") is not None]
     row["peak_rss_mb"] = max(rss) if rss else None
+    fps_ = [r.get("peak_footprint_mb") for r in runs if r.get("peak_footprint_mb") is not None]
+    row["peak_footprint_mb"] = max(fps_) if fps_ else None
     row["stability"] = worst_phys([r.get("stability", {}) for r in runs])
     row["tripped"] = next((r["tripped"] for r in runs if r.get("tripped")), None)
     row["noisy"] = any(r.get("noisy") for r in runs)
@@ -180,8 +182,8 @@ def fmt_pct(v):
 
 def markdown_table(rows):
     head = ("| mode | physics | phase | beans | avg fps | 1%-low fps | avg ms | max ms | animate ms "
-            "| physics ms | peak RSS MB | CPU % | GPU % | below floor/outside wall/in arm | note |")
-    lines = [head, "|" + "---|" * 15]
+            "| physics ms | peak footprint MB | peak RSS MB | CPU % | GPU % | below floor/outside wall/in arm | note |")
+    lines = [head, "|" + "---|" * 16]
     for r in rows:
         s = r.get("stability") or {}
         notes = []
@@ -189,10 +191,10 @@ def markdown_table(rows):
             notes.append("TRIPPED: " + r["tripped"])
         if r.get("noisy"):
             notes.append("noisy")
-        lines.append("| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} |".format(
+        lines.append("| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} |".format(
             r.get("mode") or "?", r["physics"], r["phase"], r["beans"], fmt(r.get("avg_fps")), fmt(r.get("low1_fps")),
             fmt(r.get("avg_ms"), 2), fmt(r.get("max_ms"), 1), fmt(r.get("animate_ms"), 3),
-            fmt(r.get("physics_ms"), 3), fmt(r.get("peak_rss_mb"), 0), fmt(r.get("cpu_pct"), 0),
+            fmt(r.get("physics_ms"), 3), fmt(r.get("peak_footprint_mb"), 0), fmt(r.get("peak_rss_mb"), 0), fmt(r.get("cpu_pct"), 0),
             fmt(r.get("gpu_pct"), 0), s.get("below_floor", 0), s.get("outside_wall", 0),
             s.get("in_arm", 0), "; ".join(notes)))
     return "\n".join(lines)
@@ -218,13 +220,30 @@ def comparison_table(comps, fail_over):
     return "\n".join(lines)
 
 
-def watchdog_verdict(*, rss_bytes, max_rss, pressure, since_output, max_frame_ms, elapsed,
-                     limit, free_gb, min_free_gb, started_ticks, startup_grace=60.0):
-    """The reason to kill the app now, or None. Pure so it can be tested."""
-    if rss_bytes is not None and rss_bytes > max_rss:
-        return f"RSS {rss_bytes / 2**20:.0f} MB over limit {max_rss / 2**20:.0f} MB"
-    if pressure is not None and pressure >= 2:
-        return f"macOS memory pressure level {pressure} (warn or worse)"
+# macOS memory pressure levels (kern.memorystatus_vm_pressure_level).
+PRESSURE_WARN, PRESSURE_CRITICAL = 2, 4
+# Whole-machine free memory (memory_pressure -Q) under this percentage is danger
+# whatever the app's own size is.
+MIN_FREE_PCT = 8
+
+
+def watchdog_verdict(*, footprint_bytes, max_footprint, pressure, since_output, max_frame_ms, elapsed,
+                     limit, free_gb, min_free_gb, started_ticks, startup_grace=60.0,
+                     free_pct=None, min_free_pct=MIN_FREE_PCT):
+    """The reason to kill the app now, or None. Pure so it can be tested.
+
+    Memory trips are: the app's own physical footprint (the figure macOS memory
+    pressure and Activity Monitor count, GPU memory included; RSS misses it) over
+    the limit; macOS pressure at critical; whole-machine free memory under
+    min_free_pct. Pressure at "warn" alone does not trip: other apps cause it and
+    macOS handles it by purging caches."""
+    if footprint_bytes is not None and footprint_bytes > max_footprint:
+        return (f"app memory footprint {footprint_bytes / 2**20:.0f} MB over limit "
+                f"{max_footprint / 2**20:.0f} MB")
+    if pressure is not None and pressure >= PRESSURE_CRITICAL:
+        return f"macOS memory pressure level {pressure} (critical)"
+    if free_pct is not None and free_pct < min_free_pct:
+        return f"machine free memory {free_pct}% under {min_free_pct}%"
     if max_frame_ms is not None and max_frame_ms > 2000:
         return f"frame took {max_frame_ms:.0f} ms (over 2 s)"
     if started_ticks and since_output > 5:
@@ -276,6 +295,43 @@ def memory_pressure_level():
         pct = int(m.group(1))
         return 4 if pct < 10 else 2 if pct < 25 else 1
     return None
+
+
+def footprint_bytes(pid):
+    """The process's physical footprint in bytes: what memory pressure counts,
+    including GPU (IOAccelerator) memory that RSS leaves out. Reads
+    ri_phys_footprint through libproc; falls back to the `footprint` tool."""
+    global _libproc
+    try:
+        if _libproc is None:
+            import ctypes
+            import ctypes.util
+            _libproc = ctypes.CDLL(ctypes.util.find_library("proc"))
+        import ctypes
+        buf = (ctypes.c_uint64 * 64)()
+        # RUSAGE_INFO_V2 = 2: ri_resident_size is word 8, ri_phys_footprint word 9.
+        if _libproc.proc_pid_rusage(int(pid), 2, ctypes.byref(buf)) == 0 and buf[9]:
+            return int(buf[9])
+    except (OSError, AttributeError, TypeError):
+        pass
+    return parse_footprint_text(sh(["footprint", "-p", str(pid)]))
+
+
+_libproc = None
+
+
+def parse_footprint_text(text):
+    """Bytes from the `footprint -p` header ('Footprint: 5225 MB'), or None."""
+    m = re.search(r"Footprint:\s*([\d.]+)\s*([KMGT]?)B", text)
+    if not m:
+        return None
+    return int(float(m.group(1)) * 1024 ** "_KMGT".index(m.group(2) or "_"))
+
+
+def free_memory_percent():
+    """Whole-machine free memory percentage from `memory_pressure -Q`, or None."""
+    m = re.search(r"free percentage:\s*(\d+)%", sh(["memory_pressure", "-Q"]))
+    return int(m.group(1)) if m else None
 
 
 def rss_bytes(pid):
@@ -376,13 +432,15 @@ class Runner:
             time.sleep(2)
 
     def wait_pressure(self):
-        """Never start while macOS memory pressure is already warn or worse
-        (the watchdog would kill the run at once); wait, with a cap."""
+        """Never start while macOS memory pressure is critical or the machine is
+        nearly out of free memory (the watchdog would kill the run at once);
+        wait, with a cap. Warn level alone is not a reason to wait."""
         t0 = time.time()
-        while (memory_pressure_level() or 1) >= 2:
+        while (memory_pressure_level() or 1) >= PRESSURE_CRITICAL or (
+                (free_memory_percent() or 100) < MIN_FREE_PCT):
             if time.time() - t0 > self.args.wait_quiet_max:
-                raise SystemExit("macOS memory pressure stayed at warn or worse; not starting")
-            log("waiting for macOS memory pressure to return to normal ...")
+                raise SystemExit("macOS memory pressure stayed critical or free memory low; not starting")
+            log("waiting for memory pressure to ease (critical or low free memory) ...")
             time.sleep(10)
 
     def wait_quiet(self):
@@ -423,7 +481,7 @@ class Runner:
         threading.Thread(target=reader, daemon=True).start()
 
         t0 = time.time()
-        peak, gpus, trip = 0, [], None
+        peak, peak_fp, gpus, trip = 0, 0, [], None
         cpu_first, cpu_last = None, None  # (wall, cpu seconds) once ticking
         limit = a.secs + 30
         kernel_peak = None
@@ -435,6 +493,8 @@ class Runner:
             now = time.time()
             rss = rss_bytes(p.pid)
             peak = max(peak, rss or 0)
+            fp = footprint_bytes(p.pid)
+            peak_fp = max(peak_fp, fp or 0)
             if state["tick_at"]:
                 c = cpu_seconds(p.pid)
                 if c is not None:
@@ -445,7 +505,8 @@ class Runner:
                 if g is not None:
                     gpus.append(g)
             trip = watchdog_verdict(
-                rss_bytes=rss, max_rss=a.max_rss_bytes, pressure=memory_pressure_level(),
+                footprint_bytes=fp, max_footprint=a.max_footprint_bytes,
+                pressure=memory_pressure_level(), free_pct=free_memory_percent(),
                 since_output=now - state["last_out"], max_frame_ms=(ticks[-1] or {}).get("max_ms") if ticks else None,
                 elapsed=now - t0, limit=limit, free_gb=free_disk_gb(ROOT), min_free_gb=a.min_disk_gb,
                 started_ticks=bool(ticks))
@@ -459,6 +520,7 @@ class Runner:
         rec["tripped"] = trip
         peak = max(peak, kernel_peak or 0)
         rec["peak_rss_mb"] = round(peak / 2**20) if peak else None
+        rec["peak_footprint_mb"] = round(peak_fp / 2**20) if peak_fp else None
         if cpu_first and cpu_last and cpu_last[0] > cpu_first[0]:
             rec["cpu_pct"] = round(100 * (cpu_last[1] - cpu_first[1]) / (cpu_last[0] - cpu_first[0]), 1)
         rec["gpu_pct"] = round(sum(gpus) / len(gpus), 1) if gpus else None
@@ -521,8 +583,10 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Safety: one app at a time (waits for any other coffee_visual, such as another
-task's run). A watchdog polls every second and kills the app if its RSS passes
---max-rss, macOS memory pressure reaches warn, no output arrives for 5 s, a frame
+task's run). A watchdog polls every second and kills the app if its memory
+footprint (not RSS: it includes GPU memory) passes --max-footprint, macOS memory
+pressure reaches critical, whole-machine free memory falls under 8%, no output
+arrives for 5 s, a frame
 takes over 2 s, or a run passes secs + 30 s. A ladder stops climbing once the
 1%-low fps falls under --min-fps. Free disk under --min-disk (GB) stops the build
 and the runs. Ctrl-C kills the app and exits.
@@ -544,7 +608,9 @@ than --fail-over percent, 2 when a run was tripped by the watchdog, else 0.""")
     p.add_argument("--baseline", help="compare against this result JSON and print %% change per row")
     p.add_argument("--fail-over", type=float, default=10, metavar="PCT", help="with --baseline, exit 1 if any row's 1%%-low fps drops by more than PCT (default 10)")
     p.add_argument("--save-baseline", metavar="FILE", help="also write the results to FILE as a baseline")
-    p.add_argument("--max-rss", default="3G", help="kill the app above this resident memory (default 3G)")
+    p.add_argument("--max-footprint", "--max-rss", default="4G", dest="max_footprint",
+                   help="kill the app above this physical memory footprint, GPU memory included "
+                        "(what macOS memory pressure counts; default 4G; --max-rss is the old name)")
     p.add_argument("--min-fps", type=float, default=10, help="stop climbing a ladder when 1%%-low fps falls under this (default 10)")
     p.add_argument("--cooldown", type=float, default=10, help="seconds to pause between runs (default 10)")
     p.add_argument("--min-disk", type=float, default=5, dest="min_disk_gb", metavar="GB", help="stop if free disk is under this many GB (default 5)")
@@ -564,7 +630,7 @@ than --fail-over percent, 2 when a run was tripped by the watchdog, else 0.""")
     if a.secs <= 0 or a.repeat < 1:
         p.error("--secs must be positive and --repeat at least 1")
     try:
-        a.max_rss_bytes = parse_size(a.max_rss)
+        a.max_footprint_bytes = parse_size(a.max_footprint)
     except ValueError as e:
         p.error(str(e))
     return a
@@ -617,7 +683,7 @@ def main(argv=None):
                     break
                 rows.append(row)
                 log(f"  -> avg {fmt(row.get('avg_fps'))} fps, 1%-low {fmt(row.get('low1_fps'))} fps, "
-                    f"RSS {fmt(row.get('peak_rss_mb'), 0)} MB" + (f", TRIPPED: {row['tripped']}" if row["tripped"] else ""))
+                    f"footprint {fmt(row.get('peak_footprint_mb'), 0)} MB (RSS {fmt(row.get('peak_rss_mb'), 0)} MB)" + (f", TRIPPED: {row['tripped']}" if row["tripped"] else ""))
                 if row["tripped"]:
                     tripped = True
                     break
@@ -629,7 +695,7 @@ def main(argv=None):
         "meta": {"mode": "windowed" if args.windowed else "headless", "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                  **git_info(), "profile": "release" if args.release else "dev",
                  "features": args.features, "secs": args.secs, "repeat": args.repeat,
-                 "cores": cores(), "host": os.uname().machine, "max_rss": args.max_rss},
+                 "cores": cores(), "host": os.uname().machine, "max_footprint": args.max_footprint},
         "rows": rows,
     }
     out = args.out or os.path.join(ROOT, "bench-results", datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + ".json")

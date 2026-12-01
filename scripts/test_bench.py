@@ -126,7 +126,7 @@ class PeakRss(unittest.TestCase):
 
 
 class Watchdog(unittest.TestCase):
-    ok = dict(rss_bytes=10**9, max_rss=3 * 1024 ** 3, pressure=1, since_output=1, max_frame_ms=20,
+    ok = dict(footprint_bytes=10**9, max_footprint=4 * 1024 ** 3, pressure=1, free_pct=40, since_output=1, max_frame_ms=20,
               elapsed=10, limit=50, free_gb=100, min_free_gb=5, started_ticks=True)
 
     def verdict(self, **kw):
@@ -136,16 +136,41 @@ class Watchdog(unittest.TestCase):
         self.assertIsNone(self.verdict())
 
     def test_each_trip(self):
-        self.assertIn("RSS", self.verdict(rss_bytes=4 * 1024 ** 3))
-        self.assertIn("pressure", self.verdict(pressure=2))
+        self.assertIn("footprint", self.verdict(footprint_bytes=5 * 1024 ** 3))
+        self.assertIn("critical", self.verdict(pressure=4))
+        self.assertIn("free memory", self.verdict(free_pct=5))
         self.assertIn("frame", self.verdict(max_frame_ms=2500))
         self.assertIn("no output", self.verdict(since_output=6))
         self.assertIn("passed", self.verdict(elapsed=51))
         self.assertIn("disk", self.verdict(free_gb=4))
 
+    def test_warn_pressure_alone_does_not_trip(self):
+        # Other apps cause "warn" on a busy machine; the app's own footprint and
+        # critical pressure are the real signals.
+        self.assertIsNone(self.verdict(pressure=2))
+        self.assertIsNone(self.verdict(pressure=2, footprint_bytes=3 * 1024 ** 3))
+        self.assertIsNone(self.verdict(pressure=None, free_pct=None))
+
+    def test_footprint_not_rss_is_what_counts(self):
+        # 1.5 GB resident but 5 GB footprint (GPU memory) must trip.
+        self.assertIn("footprint", self.verdict(footprint_bytes=5 * 1024 ** 3))
+        self.assertIsNone(self.verdict(footprint_bytes=1536 * 1024 ** 2))
+
     def test_startup_grace(self):
         self.assertIsNone(self.verdict(started_ticks=False, since_output=20))
         self.assertIn("after start", self.verdict(started_ticks=False, since_output=61))
+
+
+class Footprint(unittest.TestCase):
+    def test_parse_footprint_text(self):
+        self.assertEqual(bench.parse_footprint_text("x [1]: 64-bit    Footprint: 5225 MB (16384 bytes per page)"), 5225 * 2**20)
+        self.assertEqual(bench.parse_footprint_text("Footprint: 1.5 GB"), int(1.5 * 2**30))
+        self.assertIsNone(bench.parse_footprint_text(""))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS only")
+    def test_own_process_footprint(self):
+        fp = bench.footprint_bytes(os.getpid())
+        self.assertGreater(fp, 5 * 2**20)
 
 
 class Args(unittest.TestCase):
@@ -153,7 +178,8 @@ class Args(unittest.TestCase):
         a = bench.parse_args(["--beans", "3000,300", "--physics", "custom,off"])
         self.assertEqual(a.beans_list, [300, 3000])
         self.assertEqual(a.physics_list, ["custom", "off"])
-        self.assertEqual(a.max_rss_bytes, 3 * 1024 ** 3)
+        self.assertEqual(a.max_footprint_bytes, 4 * 1024 ** 3)
+        self.assertEqual(bench.parse_args(["--max-rss", "2G"]).max_footprint_bytes, 2 * 1024 ** 3)
 
 
 if __name__ == "__main__":
