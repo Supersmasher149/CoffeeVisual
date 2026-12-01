@@ -105,7 +105,8 @@ impl Plugin for DemoPlugin {
                     run_shots,
                 )
                     .chain(),
-            );
+            )
+            .add_systems(Update, look::stop_env_generation);
         station::add(app);
         if self.headless {
             // Created here, not in a Startup system, so every system can rely on it.

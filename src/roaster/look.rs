@@ -197,6 +197,33 @@ fn spawn_old_stage(
     }
 }
 
+/// Brightness of the studio environment map.
+const ENV_INTENSITY: f32 = 600.0;
+
+/// Frames the environment-map generator runs before it is switched off.
+const ENV_GENERATE_FRAMES: u32 = 30;
+
+/// `GeneratedEnvironmentMapLight` re-filters the (static) studio cubemap on the
+/// GPU every frame, which also keeps allocating GPU memory (about 4 GB
+/// of footprint after a few seconds). Once the filtered maps exist, drop the
+/// generator component: the `EnvironmentMapLight` it added keeps lighting.
+pub(super) fn stop_env_generation(
+    mut commands: Commands,
+    mut cameras: Query<(Entity, &mut EnvironmentMapLight), With<GeneratedEnvironmentMapLight>>,
+    mut frames: Local<u32>,
+) {
+    if cameras.is_empty() {
+        return;
+    }
+    *frames += 1;
+    if *frames >= ENV_GENERATE_FRAMES {
+        for (e, mut light) in &mut cameras {
+            light.intensity = ENV_INTENSITY;
+            commands.entity(e).remove::<GeneratedEnvironmentMapLight>();
+        }
+    }
+}
+
 /// Components for the camera entity, following [`LookSettings`].
 pub(super) fn camera_look(
     commands: &mut EntityCommands,
@@ -223,7 +250,7 @@ pub(super) fn camera_look(
     if let Some(env) = env {
         commands.insert(GeneratedEnvironmentMapLight {
             environment_map: env,
-            intensity: 600.0,
+            intensity: ENV_INTENSITY,
             ..default()
         });
     }
