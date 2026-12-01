@@ -30,6 +30,7 @@ CoffeeVisual reads these environment variables at startup. Anything that takes s
 | `COFFEEVISUAL_RECORD=<dir>` | Record one full cycle as numbered PNG frames into `<dir>`, then exit. |
 | `COFFEEVISUAL_RECORD_PHASE=drop\|cool\|charge` | With `COFFEEVISUAL_RECORD`: record a close-up clip of that phase in a small window (640x360) instead of a full cycle. |
 | `COFFEEVISUAL_RECORD_SECS=<n>` | With `COFFEEVISUAL_RECORD_PHASE`: clip length in seconds (default 15). |
+| `COFFEEVISUAL_STEER=<script>` | Scripts the gas and airflow for a headless run, as if a player held the dials: `gas=75@0,gas=55@200,air=80@330,drop@480` (times are roast seconds since the charge; 0 applies before the charge; `drop` presses Next during Roast). The first command switches Auto roast off, as a key press does. |
 | `COFFEEVISUAL_RECORD_FPS=<n>` | With `COFFEEVISUAL_RECORD`: frame rate (default 15, also for full-cycle recordings). |
 
 For example, to take a Cool-phase screenshot: `COFFEEVISUAL_UI_STATE=cool COFFEEVISUAL_SHOTS=out cargo run`.

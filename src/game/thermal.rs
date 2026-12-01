@@ -134,6 +134,13 @@ impl ThermalModel {
         }
     }
 
+    /// Sets the burner's current output (percent) without waiting for its lag: the state
+    /// the burner was in before the charge, so a roast can start with the gas the roaster
+    /// was already running at.
+    pub fn set_burner(&mut self, gas: f32) {
+        self.burner = clean(gas, 0.0, 100.0) / 100.0;
+    }
+
     /// Drops `batch_kg` of `lot` into the drum at its current temperature and starts the
     /// roast clock. The probe reads the hot drum at first; the beans start at room
     /// temperature. Calling it again starts a fresh roast.

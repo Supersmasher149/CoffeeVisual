@@ -4,7 +4,7 @@
 //! unit-testable without an app.
 
 use super::beans::BEAN_DEMO_SCALE;
-use super::phase::{CHARGE_SIM, COOL_DARKEN, COOL_SIM, FINAL_S};
+use super::phase::{CHARGE_SIM, COOL_DARKEN, COOL_SIM};
 use crate::roaster::parts::AGITATOR_ARM_YAW;
 use crate::roaster::shared::{DOOR_POS, RoastPhase, TIME_SCALE, hash01};
 use crate::util::smoothstep;
@@ -149,8 +149,9 @@ impl Bean {
     }
 
     /// Material-pool parameter `s` for this bean in this phase.
-    pub fn color_s(&self, phase: RoastPhase, elapsed: f32) -> f32 {
-        let base = FINAL_S + self.roast_var * 0.1;
+    /// `final_s` is the colour parameter the roast ended at (the model's progress).
+    pub fn color_s(&self, phase: RoastPhase, elapsed: f32, final_s: f32) -> f32 {
+        let base = final_s + self.roast_var * 0.1;
         match phase {
             RoastPhase::Drop => base,
             RoastPhase::Cool => base + COOL_DARKEN * (elapsed / COOL_SIM).clamp(0.0, 1.0),

@@ -19,16 +19,27 @@ use std::collections::HashMap;
 /// - `trier_out`: the sampling trier is pulled out of the drum.
 /// - `drum_running` / `agitator_running`: the drum / cooling-pan stirrer motors are on.
 ///
+/// - `gas` / `air`: burner output and drum airflow, 0 to 100 percent. They steer the
+///   heat model (`game::ThermalModel`); nothing moves on the machine for them yet.
+///
 /// Default (and after [`RoasterCommand::Reset`]): motors on, gates closed,
-/// trier in.
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+/// trier in, burner off, airflow at half.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct RoasterControls {
     pub hopper_gate_open: bool,
     pub discharge_gate_open: bool,
     pub trier_out: bool,
     pub drum_running: bool,
     pub agitator_running: bool,
+    pub gas: f32,
+    pub air: f32,
 }
+
+/// Percent the gas and airflow keys move the dial by.
+pub const DIAL_STEP: f32 = 5.0;
+/// Where gas and airflow start (and return to on a reset).
+pub const DEFAULT_GAS: f32 = 0.0;
+pub const DEFAULT_AIR: f32 = 50.0;
 
 impl Default for RoasterControls {
     fn default() -> Self {
@@ -38,12 +49,14 @@ impl Default for RoasterControls {
             trier_out: false,
             drum_running: true,
             agitator_running: true,
+            gas: DEFAULT_GAS,
+            air: DEFAULT_AIR,
         }
     }
 }
 
 /// A request to change [`RoasterControls`]. Send with `MessageWriter`.
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub enum RoasterCommand {
     ToggleHopperGate,
     ToggleDischarge,
@@ -54,6 +67,22 @@ pub enum RoasterCommand {
     EmergencyStop,
     /// Back to the startup state (see [`RoasterControls`]).
     Reset,
+    /// Burner output in percent (clamped to 0..=100; NaN is ignored).
+    SetGas(f32),
+    /// Drum airflow in percent (clamped to 0..=100; NaN is ignored).
+    SetAir(f32),
+    /// Moves the burner dial by this many percent.
+    GasBy(f32),
+    /// Moves the airflow dial by this many percent.
+    AirBy(f32),
+}
+
+fn dial(old: f32, new: f32) -> f32 {
+    if new.is_nan() {
+        old
+    } else {
+        new.clamp(0.0, 100.0)
+    }
 }
 
 impl RoasterControls {
@@ -72,6 +101,10 @@ impl RoasterControls {
                 self.discharge_gate_open = false;
             }
             RoasterCommand::Reset => *self = Self::default(),
+            RoasterCommand::SetGas(v) => self.gas = dial(self.gas, v),
+            RoasterCommand::SetAir(v) => self.air = dial(self.air, v),
+            RoasterCommand::GasBy(d) => self.gas = dial(self.gas, self.gas + d),
+            RoasterCommand::AirBy(d) => self.air = dial(self.air, self.air + d),
         }
     }
 }
@@ -229,10 +262,20 @@ pub const PART_KEYS: [(KeyCode, RoasterCommand); 5] = [
     (KeyCode::KeyN, RoasterCommand::ToggleAgitator),
 ];
 
+/// The gas and airflow keys (arrow keys): up and down move the burner, right and left
+/// the airflow, by [`DIAL_STEP`] percent. Free of every other key in the table.
+pub const DIAL_KEYS: [(KeyCode, RoasterCommand); 4] = [
+    (KeyCode::ArrowUp, RoasterCommand::GasBy(DIAL_STEP)),
+    (KeyCode::ArrowDown, RoasterCommand::GasBy(-DIAL_STEP)),
+    (KeyCode::ArrowRight, RoasterCommand::AirBy(DIAL_STEP)),
+    (KeyCode::ArrowLeft, RoasterCommand::AirBy(-DIAL_STEP)),
+];
+
 fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<RoasterCommand>) {
     use RoasterCommand::*;
     for (key, cmd) in PART_KEYS
         .into_iter()
+        .chain(DIAL_KEYS)
         .chain([(KeyCode::Space, EmergencyStop), (KeyCode::Backspace, Reset)])
     {
         if keys.just_pressed(key) {
@@ -241,7 +284,10 @@ fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<RoasterComma
     }
 }
 
-fn apply_commands(mut reader: MessageReader<RoasterCommand>, mut c: ResMut<RoasterControls>) {
+pub(super) fn apply_commands(
+    mut reader: MessageReader<RoasterCommand>,
+    mut c: ResMut<RoasterControls>,
+) {
     for cmd in reader.read() {
         c.apply(*cmd);
     }

@@ -36,13 +36,17 @@ The control bar along the bottom has a button for every key below, and the strip
 | `Z` `X` `C` `V` `N` | Hopper gate, discharge gate, trier, drum motor, agitator motor |
 | `Space` | Emergency stop (stops drum and agitator, closes both gates) |
 | `Backspace` | Reset the machine to its startup state |
-| `Enter` | Start the roast, skip to the next phase, or start a new roast after Done |
+| `Enter` | Start the roast, skip to the next phase (during the Roast phase this is the drop), or start a new roast after Done |
+| `Up` `Down` | Gas up / down by 5% |
+| `Right` `Left` | Airflow up / down by 5% |
+| `.` | Pause / resume the roast clock |
+| `[` `]` | Slower / faster game speed (1x, 3x, 6x, 12x) |
 | `Esc` | Abort the roast (with an emergency stop); closes the help panel first if it is open |
-| `S` | Settings pop-up: bean count, bean physics, demo speed (6x to 48x), roastery scenery on/off, reduce motion, FPS counter, help hint. Bean count and physics change only in Idle or Done. |
+| `S` | Settings pop-up: bean count, bean physics, game speed (1x to 12x), pause, auto roast, roastery scenery on/off, reduce motion, FPS counter, help hint. Bean count and physics change only in Idle or Done. |
 | `F3` | Show or hide the FPS counter |
 | `H` | Help |
 
-A full cycle takes about 77 seconds of real time (the demo runs at 12x).
+The roast runs on a heat model: bean temperature, first crack and colour come from your gas and airflow. By default the game runs at 3x; with Auto roast on (the default until you touch the gas or airflow) the machine follows a built-in recipe and drops at 9:00, which at 12x takes about 77 seconds for a full cycle. Steer yourself and the roast runs until you drop it (`Enter`, or open the discharge gate); a safety limit drops it at 235 °C or 20 minutes.
 
 ## Configuration
 

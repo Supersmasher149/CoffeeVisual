@@ -7,7 +7,9 @@
 
 use super::UiSlots;
 use super::style::*;
-use crate::roaster::{RoastCycle, RoastPhase, bean_swatch, first_crack, format_clock};
+use crate::roaster::{
+    RoastCycle, RoastEnd, RoastPhase, RoasterControls, Settings, format_clock, speed_label,
+};
 use bevy::prelude::*;
 
 /// The phases drawn as segments, in order.
@@ -44,6 +46,31 @@ pub fn segment_fill(seg: RoastPhase, phase: RoastPhase, elapsed: f32) -> f32 {
             Some(d) => (elapsed / d).clamp(0.0, 1.0),
             None => 1.0, // Done
         },
+    }
+}
+
+/// The small line under the strip: how the roast ends, what drives the heat, pause and
+/// speed. After a roast it says how that roast ended.
+pub fn status_line(
+    phase: RoastPhase,
+    auto: bool,
+    paused: bool,
+    speed: f32,
+    end: Option<RoastEnd>,
+) -> String {
+    let speed = speed_label(speed);
+    if paused {
+        return format!("PAUSED · {speed}");
+    }
+    match phase {
+        RoastPhase::Drop | RoastPhase::Cool | RoastPhase::Done => match end {
+            Some(e) => e.message().to_owned(),
+            None => speed,
+        },
+        RoastPhase::Roast if auto => format!("AUTO ROAST · {speed}"),
+        RoastPhase::Roast => format!("YOU STEER · Enter drops · {speed}"),
+        _ if auto => format!("AUTO · {speed}"),
+        _ => format!("MANUAL · {speed}"),
     }
 }
 
@@ -90,6 +117,10 @@ struct TempText;
 #[derive(Component)]
 struct Swatch;
 #[derive(Component)]
+struct HeatText;
+#[derive(Component)]
+struct StatusText;
+#[derive(Component)]
 struct Badge;
 #[derive(Component)]
 struct BadgeText;
@@ -109,6 +140,12 @@ struct Shown {
     fill: u16,
     swatch: [u8; 3],
     crack: bool,
+    gas: u8,
+    air: u8,
+    auto: bool,
+    paused: bool,
+    speed: u16,
+    end: Option<RoastEnd>,
 }
 
 #[derive(Resource, Default)]
@@ -130,16 +167,45 @@ impl Plugin for ProgressPlugin {
 
 fn spawn_strip(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
     let font = &*font;
-    let strip = commands
+    let outer = commands
         .spawn((
             panel(Node {
+                flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(18.0),
+                row_gap: Val::Px(4.0),
                 ..default()
             }),
             ChildOf(slots.top_centre),
         ))
         .id();
+    let strip = commands
+        .spawn((
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(18.0),
+                ..default()
+            },
+            Pickable::IGNORE,
+            ChildOf(outer),
+        ))
+        .id();
+    // Second line: gas and airflow, then the mode / speed / how the roast ended.
+    commands.spawn((
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(18.0),
+            ..default()
+        },
+        Pickable::IGNORE,
+        ChildOf(outer),
+        children![
+            (
+                HeatText,
+                text(font, FONT_BODY, ACCENT, "GAS   0%   AIR  50%")
+            ),
+            (StatusText, text(font, FONT_SMALL, TEXT_DIM, "")),
+        ],
+    ));
 
     // Segments.
     let segments = commands
@@ -281,6 +347,28 @@ fn update_strip(
     cycle: Res<RoastCycle>,
     time: Res<Time<Real>>,
     mut crack: ResMut<CrackState>,
+    controls: Res<RoasterControls>,
+    settings: Res<Settings>,
+    mut heat_text: Query<
+        &mut Text,
+        (
+            With<HeatText>,
+            Without<StatusText>,
+            Without<TimerText>,
+            Without<TempText>,
+            Without<SegLabel>,
+        ),
+    >,
+    mut status_text: Query<
+        &mut Text,
+        (
+            With<StatusText>,
+            Without<HeatText>,
+            Without<TimerText>,
+            Without<TempText>,
+            Without<SegLabel>,
+        ),
+    >,
     mut last: Local<Option<Shown>>,
     mut fills: Query<(&SegFill, &mut Node), (Without<RunningOnly>, Without<IdleOnly>)>,
     mut labels: Query<(&SegLabel, &mut Text, &mut TextColor), Without<TimerText>>,
@@ -291,14 +379,14 @@ fn update_strip(
     mut running: Query<&mut Node, (With<RunningOnly>, Without<IdleOnly>, Without<SegFill>)>,
     mut idle: Query<&mut Node, (With<IdleOnly>, Without<RunningOnly>, Without<SegFill>)>,
 ) {
-    let cracking = first_crack(cycle.phase, cycle.elapsed);
+    let cracking = cycle.first_crack();
     let lit = crack_latch(crack.lit, cycle.phase, cracking);
     if lit && !crack.lit {
         crack.since = time.elapsed_secs();
     }
     crack.lit = lit;
 
-    let rgb = bean_swatch(cycle.phase, cycle.elapsed).map(|c| (c * 255.0).round() as u8);
+    let rgb = cycle.swatch().map(|c| (c * 255.0).round() as u8);
     let shown = Shown {
         phase: cycle.phase,
         clock: cycle.roast_clock() as u32,
@@ -306,6 +394,12 @@ fn update_strip(
         fill: (segment_fill(cycle.phase, cycle.phase, cycle.elapsed) * 200.0) as u16,
         swatch: rgb,
         crack: lit,
+        gas: controls.gas.round() as u8,
+        air: controls.air.round() as u8,
+        auto: cycle.auto,
+        paused: settings.paused,
+        speed: settings.speed as u16,
+        end: cycle.end,
     };
     if *last == Some(shown) {
         return;
@@ -357,6 +451,18 @@ fn update_strip(
                 Display::None
             };
         }
+    }
+    for mut t in &mut heat_text {
+        t.0 = format!("GAS {:>3}%   AIR {:>3}%", shown.gas, shown.air);
+    }
+    for mut t in &mut status_text {
+        t.0 = status_line(
+            cycle.phase,
+            cycle.auto,
+            settings.paused,
+            settings.speed,
+            cycle.end,
+        );
     }
     for mut t in &mut timer {
         t.0 = format_clock(cycle.roast_clock());
@@ -410,6 +516,22 @@ fn animate_badge(
 mod tests {
     use super::*;
     use RoastPhase::*;
+
+    #[test]
+    fn status_line_says_who_steers_and_how_the_roast_ended() {
+        let l = |p, auto, paused, end| status_line(p, auto, paused, 3.0, end);
+        assert_eq!(l(Roast, true, false, None), "AUTO ROAST · 3x");
+        assert!(l(Roast, false, false, None).starts_with("YOU STEER"));
+        assert_eq!(l(Roast, true, true, None), "PAUSED · 3x");
+        assert_eq!(l(Idle, true, false, None), "AUTO · 3x");
+        assert_eq!(l(Preheat, false, false, None), "MANUAL · 3x");
+        assert_eq!(
+            l(Cool, false, false, Some(RoastEnd::TooHot)),
+            RoastEnd::TooHot.message()
+        );
+        assert!(RoastEnd::TooLong.message().contains("limit"));
+        assert_eq!(l(Done, true, false, None), "3x");
+    }
 
     #[test]
     fn idle_strip_is_empty() {

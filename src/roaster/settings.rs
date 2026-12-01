@@ -11,10 +11,22 @@ use bevy::prelude::*;
 
 /// Bean counts the pop-up steps through.
 pub const BEAN_STEPS: [usize; 4] = [300, 1_000, 3_000, 5_000];
-/// Demo speeds (simulated seconds per real second) the pop-up steps through.
+/// Demo speeds (simulated seconds per real second) the physics and cycle tests run at.
+/// They stay valid settings (smoke tests use 48x) but the pop-up and the speed keys step
+/// through [`GAME_SPEEDS`].
 pub const SPEED_STEPS: [f32; 4] = [6.0, 12.0, 24.0, 48.0];
-/// The default demo speed.
-pub const DEFAULT_SPEED: f32 = 12.0;
+/// Game speeds (roast seconds per real second): real time, the default for play, and the
+/// two fast ones (12x is the hands-off auto-roast demo pace, [`super::shared::TIME_SCALE`]).
+pub const GAME_SPEEDS: [f32; 4] = [1.0, 3.0, 6.0, 12.0];
+/// The default game speed.
+pub const DEFAULT_SPEED: f32 = 3.0;
+/// The speed bench and record runs use (the old demo pace): 12x.
+pub const LOCKED_SPEED: f32 = 12.0;
+
+/// Whether `v` is a speed the settings accept.
+pub fn is_speed(v: f32) -> bool {
+    GAME_SPEEDS.contains(&v) || SPEED_STEPS.contains(&v)
+}
 
 /// A step direction for a `−` / `+` button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,8 +101,14 @@ pub fn sim_dt(real_dt: f32, speed: f32) -> f32 {
 pub struct Settings {
     /// How many beans are in the batch.
     pub bean_count: usize,
-    /// Demo speed: simulated seconds per real second.
+    /// Game speed: roast seconds per real second.
     pub speed: f32,
+    /// Time is stopped: the heat model, the roast clock and the cycle stand still.
+    pub paused: bool,
+    /// Auto roast: gas and airflow follow the built-in recipe and the roast drops at its
+    /// drop time. On at the start; touching the gas or airflow switches it off (the
+    /// settings row switches it back on).
+    pub auto_roast: bool,
     /// Bench and record runs ignore the pop-up so their numbers stay comparable.
     pub locked: bool,
 }
@@ -99,7 +117,9 @@ impl Settings {
     pub fn new(bean_count: usize, locked: bool) -> Self {
         Self {
             bean_count,
-            speed: DEFAULT_SPEED,
+            speed: if locked { LOCKED_SPEED } else { DEFAULT_SPEED },
+            paused: false,
+            auto_roast: true,
             locked,
         }
     }
@@ -120,6 +140,15 @@ impl Settings {
     pub fn can_change_speed(&self) -> bool {
         !self.locked
     }
+
+    /// Simulated seconds that pass in `real_dt` real seconds: none while paused.
+    pub fn sim_dt(&self, real_dt: f32) -> f32 {
+        if self.paused {
+            0.0
+        } else {
+            sim_dt(real_dt, self.speed)
+        }
+    }
 }
 
 /// True while a respawned batch's physics pile is still settling in the background.
@@ -134,13 +163,17 @@ pub enum SettingsRequest {
     /// Bean physics on (`Custom`) or off.
     Physics(bool),
     Speed(f32),
+    /// Pause or resume (`true` pauses).
+    Pause(bool),
+    /// Auto roast on or off.
+    Auto(bool),
 }
 
 /// What [`apply`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
     Ignored,
-    /// The speed changed; nothing else to do.
+    /// The speed, pause or auto setting changed; nothing else to do.
     Speed,
     /// The beans or the physics changed: respawn the beans and reset to Idle.
     Rebuild,
@@ -158,10 +191,24 @@ pub fn apply(
 ) -> Applied {
     match req {
         SettingsRequest::Speed(v) => {
-            if !s.can_change_speed() || !SPEED_STEPS.contains(&v) || s.speed == v {
+            if !s.can_change_speed() || !is_speed(v) || s.speed == v {
                 return Applied::Ignored;
             }
             s.speed = v;
+            Applied::Speed
+        }
+        SettingsRequest::Pause(on) => {
+            if !s.can_change_speed() || s.paused == on {
+                return Applied::Ignored;
+            }
+            s.paused = on;
+            Applied::Speed
+        }
+        SettingsRequest::Auto(on) => {
+            if s.locked || s.auto_roast == on {
+                return Applied::Ignored;
+            }
+            s.auto_roast = on;
             Applied::Speed
         }
         SettingsRequest::Beans(n) => {
@@ -199,8 +246,12 @@ mod tests {
     fn step_lists_are_ascending_and_hold_the_defaults() {
         assert!(BEAN_STEPS.windows(2).all(|w| w[0] < w[1]));
         assert!(SPEED_STEPS.windows(2).all(|w| w[0] < w[1]));
+        assert!(GAME_SPEEDS.windows(2).all(|w| w[0] < w[1]));
         assert!(BEAN_STEPS.contains(&3_000));
-        assert!(SPEED_STEPS.contains(&DEFAULT_SPEED));
+        assert!(GAME_SPEEDS.contains(&DEFAULT_SPEED) && DEFAULT_SPEED == 3.0);
+        assert!(
+            GAME_SPEEDS.contains(&LOCKED_SPEED) && LOCKED_SPEED == super::super::shared::TIME_SCALE
+        );
         assert!(
             BEAN_STEPS.iter().all(|n| *n <= PHYSICS_MAX_BEANS),
             "every step works with physics"
@@ -214,8 +265,9 @@ mod tests {
         assert_eq!(step_in(&BEAN_STEPS, 3_000, Up), 5_000);
         assert_eq!(step_in(&BEAN_STEPS, 5_000, Up), 5_000);
         assert_eq!(step_in(&BEAN_STEPS, 300, Down), 300);
-        assert_eq!(step_in(&SPEED_STEPS, 12.0, Up), 24.0);
-        assert_eq!(step_in(&SPEED_STEPS, 6.0, Down), 6.0);
+        assert_eq!(step_in(&GAME_SPEEDS, 3.0, Up), 6.0);
+        assert_eq!(step_in(&GAME_SPEEDS, 12.0, Up), 12.0);
+        assert_eq!(step_in(&GAME_SPEEDS, 1.0, Down), 1.0);
         assert!(can_step(&BEAN_STEPS, 3_000, Up) && !can_step(&BEAN_STEPS, 5_000, Up));
         assert!(can_step(&BEAN_STEPS, 3_000, Down) && !can_step(&BEAN_STEPS, 300, Down));
     }

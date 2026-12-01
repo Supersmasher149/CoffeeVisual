@@ -4,6 +4,7 @@
 use super::beans::animate_beans;
 use super::drive_cycle;
 use super::phase::RoastCycle;
+use crate::roaster::controls::RoasterCommand;
 use crate::roaster::shared::{RoastPhase, bean_count, physics_ms, reset_physics_stats};
 use bevy::prelude::*;
 
@@ -194,6 +195,7 @@ fn bench_phase(raw: Option<&str>) -> RoastPhase {
 
 /// Registers whichever of the record and bench plans the environment asks for.
 pub(super) fn add_plans(app: &mut App) {
+    add_steer(app);
     if let Ok(dir) = std::env::var("COFFEEVISUAL_RECORD") {
         app.insert_resource(RecordPlan {
             dir,
@@ -234,5 +236,115 @@ pub(super) fn add_plans(app: &mut App) {
         })
         .add_systems(Startup, bench_setup)
         .add_systems(Update, bench.after(drive_cycle).before(animate_beans));
+    }
+}
+
+// ------------------------------------------------------------------ steering script
+
+/// One step of a scripted steer: at roast second `t` set the gas or airflow, or drop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum SteerEvent {
+    Gas(f32),
+    Air(f32),
+    Drop,
+}
+
+/// `COFFEEVISUAL_STEER`: a comma-separated script for a headless run, as if a player
+/// held the dials: `gas=60@0,gas=35@300,air=80@330,drop@420`. Times are roast seconds
+/// since the charge; a time of 0 or less is applied as soon as the cycle starts (before
+/// the charge). The commands go through the normal `RoasterCommand` route, so the first
+/// one switches auto roast off exactly as a player's key press does. Bad tokens are
+/// skipped with a warning.
+pub(super) fn parse_steer(raw: &str) -> Vec<(f32, SteerEvent)> {
+    let mut out: Vec<(f32, SteerEvent)> = Vec::new();
+    for tok in raw.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        let parsed = (|| {
+            let (what, at) = tok.split_once('@')?;
+            let t: f32 = at.trim().parse().ok().filter(|t: &f32| t.is_finite())?;
+            let ev = match what.trim().split_once('=') {
+                Some(("gas", v)) => SteerEvent::Gas(v.trim().parse().ok()?),
+                Some(("air", v)) => SteerEvent::Air(v.trim().parse().ok()?),
+                None if what.trim() == "drop" => SteerEvent::Drop,
+                _ => return None,
+            };
+            Some((t, ev))
+        })();
+        match parsed {
+            Some(e) => out.push(e),
+            None => eprintln!("COFFEEVISUAL_STEER: ignoring {tok:?}"),
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+#[derive(Resource)]
+struct SteerPlan {
+    events: Vec<(f32, SteerEvent)>,
+    next: usize,
+}
+
+/// Plays the steering script: events fire once, in order, as the roast clock passes them.
+fn steer(
+    plan: Option<ResMut<SteerPlan>>,
+    cycle: Res<RoastCycle>,
+    mut commands: MessageWriter<RoasterCommand>,
+    mut actions: MessageWriter<super::CycleAction>,
+) {
+    let Some(mut plan) = plan else { return };
+    // Roast seconds so far: before the charge nothing has run, after the drop everything has.
+    let now = match cycle.phase {
+        RoastPhase::Idle => return,
+        RoastPhase::Preheat | RoastPhase::Charge => 0.0,
+        RoastPhase::Roast => cycle.heat.elapsed(),
+        _ => f32::INFINITY,
+    };
+    while let Some((t, ev)) = plan.events.get(plan.next).copied() {
+        if t > now {
+            break;
+        }
+        plan.next += 1;
+        match ev {
+            SteerEvent::Gas(v) => {
+                commands.write(RoasterCommand::SetGas(v));
+            }
+            SteerEvent::Air(v) => {
+                commands.write(RoasterCommand::SetAir(v));
+            }
+            SteerEvent::Drop if cycle.phase == RoastPhase::Roast => {
+                actions.write(super::CycleAction::Next);
+            }
+            SteerEvent::Drop => {}
+        }
+    }
+}
+
+pub(super) fn add_steer(app: &mut App) {
+    if let Ok(raw) = std::env::var("COFFEEVISUAL_STEER") {
+        app.insert_resource(SteerPlan {
+            events: parse_steer(&raw),
+            next: 0,
+        })
+        .add_systems(Update, steer.before(drive_cycle));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steer_script_parses_sorts_and_skips_bad_tokens() {
+        let got = parse_steer("air=80@330, gas=60@0,drop@420,gas=35@300,bogus,gas=x@5,gas=5@nan");
+        assert_eq!(
+            got,
+            [
+                (0.0, SteerEvent::Gas(60.0)),
+                (300.0, SteerEvent::Gas(35.0)),
+                (330.0, SteerEvent::Air(80.0)),
+                (420.0, SteerEvent::Drop),
+            ]
+        );
+        assert!(parse_steer("").is_empty());
     }
 }

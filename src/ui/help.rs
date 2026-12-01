@@ -50,7 +50,11 @@ pub const HELP: [(&str, &[(&str, &str)]); 5] = [
     (
         "Roast",
         &[
-            ("Enter", "start / next phase / new roast"),
+            ("Enter", "start / next phase / drop / new roast"),
+            ("Up Down", "gas up / down (5%)"),
+            ("Right Left", "airflow up / down (5%)"),
+            (".", "pause / resume"),
+            ("[ ]", "slower / faster: 1x 3x 6x 12x"),
             ("Esc", "abort (emergency stop)"),
         ],
     ),
@@ -311,6 +315,10 @@ mod tests {
             "Space",
             "Backspace",
             "Enter",
+            "Up Down",
+            "Right Left",
+            ".",
+            "[ ]",
             "Esc",
             "F3",
             "H",
@@ -334,6 +342,19 @@ mod tests {
             assert_eq!(format!("{key:?}"), format!("Key{listed}"));
             assert!(keys().contains(&listed));
         }
+    }
+
+    #[test]
+    fn heat_keys_in_the_help_match_the_bindings() {
+        let names = ["ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft"];
+        for ((key, _), name) in crate::roaster::DIAL_KEYS.iter().zip(names) {
+            assert_eq!(format!("{key:?}"), name);
+        }
+        assert_eq!(crate::roaster::PAUSE_KEY, KeyCode::Period);
+        assert_eq!(
+            crate::roaster::SPEED_KEYS,
+            (KeyCode::BracketLeft, KeyCode::BracketRight)
+        );
     }
 
     #[test]

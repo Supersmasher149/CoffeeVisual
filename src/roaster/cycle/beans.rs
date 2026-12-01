@@ -127,7 +127,10 @@ pub(crate) fn animate_beans(
     for (mut bean, mut t, mut vis, mut tag) in &mut q {
         let phi = agitator.0;
         if simulated {
-            let idx = pool_index(&bean, bean.color_s(cycle.phase, cycle.elapsed));
+            let idx = pool_index(
+                &bean,
+                bean.color_s(cycle.phase, cycle.elapsed, cycle.final_s()),
+            );
             if idx != bean.mat {
                 bean.mat = idx;
                 tag.0 = idx as u32;
@@ -158,7 +161,7 @@ pub(crate) fn animate_beans(
         if t.rotation != rot {
             t.rotation = rot;
         }
-        let s = bean.color_s(cycle.phase, cycle.elapsed);
+        let s = bean.color_s(cycle.phase, cycle.elapsed, cycle.final_s());
         let idx = pool_index(&bean, s);
         if idx != bean.mat {
             bean.mat = idx;

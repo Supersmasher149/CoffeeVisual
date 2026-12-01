@@ -14,7 +14,7 @@ use super::{UiOverlay, UiPointer, UiSlots};
 use crate::fps::ShowFps;
 use crate::roaster::ReduceMotion;
 use crate::roaster::{
-    BEAN_STEPS, BeanSettling, PhysicsMode, RoastCycle, RoastPhase, SPEED_STEPS, Settings,
+    BEAN_STEPS, BeanSettling, GAME_SPEEDS, PhysicsMode, RoastCycle, RoastPhase, Settings,
     SettingsRequest, Step, can_step, speed_label, step_in, thousands,
 };
 use crate::scenery::{Scenery, SceneryRequest};
@@ -40,6 +40,8 @@ pub enum Control {
     Physics,
     SpeedDown,
     SpeedUp,
+    Pause,
+    Auto,
     Scenery,
     ReduceMotion,
     Fps,
@@ -70,11 +72,13 @@ impl Control {
             }
             Self::Physics => Action::Request(Physics(mode != PhysicsMode::Custom)),
             Self::SpeedDown => {
-                Action::Request(Speed(step_in(&SPEED_STEPS, settings.speed, Step::Down)))
+                Action::Request(Speed(step_in(&GAME_SPEEDS, settings.speed, Step::Down)))
             }
             Self::SpeedUp => {
-                Action::Request(Speed(step_in(&SPEED_STEPS, settings.speed, Step::Up)))
+                Action::Request(Speed(step_in(&GAME_SPEEDS, settings.speed, Step::Up)))
             }
+            Self::Pause => Action::Request(Pause(!settings.paused)),
+            Self::Auto => Action::Request(Auto(!settings.auto_roast)),
             Self::Scenery => Action::Scenery(!scenery),
             Self::ReduceMotion => Action::ToggleReduceMotion,
             Self::Fps => Action::ToggleFps,
@@ -106,9 +110,11 @@ impl View {
             Control::BeansUp => beans && can_step(&BEAN_STEPS, s.bean_count, Step::Up),
             Control::Physics => s.can_toggle_physics(self.phase, self.mode, self.settling),
             Control::SpeedDown => {
-                s.can_change_speed() && can_step(&SPEED_STEPS, s.speed, Step::Down)
+                s.can_change_speed() && can_step(&GAME_SPEEDS, s.speed, Step::Down)
             }
-            Control::SpeedUp => s.can_change_speed() && can_step(&SPEED_STEPS, s.speed, Step::Up),
+            Control::SpeedUp => s.can_change_speed() && can_step(&GAME_SPEEDS, s.speed, Step::Up),
+            Control::Pause => s.can_change_speed(),
+            Control::Auto => !s.locked,
             Control::Scenery | Control::ReduceMotion | Control::Fps | Control::HelpHint => true,
         }
     }
@@ -117,6 +123,8 @@ impl View {
     pub fn lit(&self, control: Control) -> bool {
         match control {
             Control::Physics => self.mode != PhysicsMode::Off,
+            Control::Pause => self.settings.paused,
+            Control::Auto => self.settings.auto_roast,
             Control::Scenery => self.scenery,
             Control::ReduceMotion => self.reduce_motion,
             Control::Fps => self.fps,
@@ -189,6 +197,8 @@ struct SettleChip;
 enum Value {
     Beans,
     Speed,
+    Paused,
+    AutoRoast,
     Physics,
     Scenery,
     ReduceMotion,
@@ -392,15 +402,19 @@ fn spawn_settings(
         ChildOf(panel_id),
     ));
     commands.spawn((separator_h(), ChildOf(panel_id)));
-    let r = row(&mut commands, "Demo speed", None);
+    let r = row(&mut commands, "Game speed", Some("[ ]"));
     stepper(
         &mut commands,
         r,
         Control::SpeedDown,
         Control::SpeedUp,
         Value::Speed,
-        "12x",
+        "3x",
     );
+    let r = row(&mut commands, "Pause", Some("."));
+    toggle(&mut commands, r, Control::Pause, Value::Paused, "Off");
+    let r = row(&mut commands, "Auto roast", None);
+    toggle(&mut commands, r, Control::Auto, Value::AutoRoast, "On");
     commands.spawn((separator_h(), ChildOf(panel_id)));
     let r = row(&mut commands, "Scenery", None);
     toggle(&mut commands, r, Control::Scenery, Value::Scenery, "On");
@@ -588,6 +602,8 @@ fn refresh(
         let s = match value {
             Value::Beans => thousands(view.settings.bean_count),
             Value::Speed => speed_label(view.settings.speed),
+            Value::Paused => on_off(view.settings.paused).to_string(),
+            Value::AutoRoast => on_off(view.settings.auto_roast).to_string(),
             Value::Physics => view.physics_text().to_string(),
             Value::Scenery => on_off(view.scenery).to_string(),
             Value::ReduceMotion => on_off(view.reduce_motion).to_string(),
@@ -690,11 +706,11 @@ mod tests {
         );
         assert_eq!(
             Control::SpeedDown.action(&s, m, true),
-            Action::Request(Speed(6.0))
+            Action::Request(Speed(1.0))
         );
         assert_eq!(
             Control::SpeedUp.action(&s, m, true),
-            Action::Request(Speed(24.0))
+            Action::Request(Speed(6.0))
         );
         assert_eq!(
             Control::Physics.action(&s, m, true),
@@ -739,9 +755,9 @@ mod tests {
         assert!(!v.enabled(Control::BeansUp) && v.enabled(Control::BeansDown));
         v.settings.bean_count = 300;
         assert!(v.enabled(Control::BeansUp) && !v.enabled(Control::BeansDown));
-        v.settings.speed = 48.0;
+        v.settings.speed = 12.0;
         assert!(!v.enabled(Control::SpeedUp) && v.enabled(Control::SpeedDown));
-        v.settings.speed = 6.0;
+        v.settings.speed = 1.0;
         assert!(v.enabled(Control::SpeedUp) && !v.enabled(Control::SpeedDown));
     }
 
