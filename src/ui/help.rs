@@ -14,9 +14,18 @@ pub struct HelpOpen(pub bool);
 
 /// Every key and mouse action, grouped. The panel is built from this, and a test
 /// checks it against the real bindings.
-pub const HELP: [(&str, &[(&str, &str)]); 4] = [
+pub const HELP: [(&str, &[(&str, &str)]); 5] = [
     (
-        "Camera",
+        "Stations",
+        &[
+            ("1-5", "Buy / Roast / Bench / Cupping / Room"),
+            ("Tab", "next station"),
+            ("P", "Photo mode (free camera)"),
+            ("Any key", "skips a fly-over"),
+        ],
+    ),
+    (
+        "Photo camera",
         &[
             ("Drag", "orbit"),
             ("Scroll", "zoom"),
@@ -29,11 +38,11 @@ pub const HELP: [(&str, &[(&str, &str)]); 4] = [
         "Machine",
         &[
             ("Click", "a part or console button"),
-            ("1", "hopper gate"),
-            ("2", "discharge gate"),
-            ("3", "trier"),
-            ("4", "drum motor"),
-            ("5", "agitator motor"),
+            ("Z", "hopper gate"),
+            ("X", "discharge gate"),
+            ("C", "trier"),
+            ("V", "drum motor"),
+            ("N", "agitator motor"),
             ("Space", "emergency stop"),
             ("Backspace", "reset machine"),
         ],
@@ -149,8 +158,8 @@ fn spawn_help(
             ChildOf(panel_id),
         ))
         .id();
-    // Two columns: Camera + Roast + Display, then Machine.
-    let layout: [&[usize]; 2] = [&[0, 2, 3], &[1]];
+    // Two columns: Stations + Photo camera + Display, then Machine + Roast.
+    let layout: [&[usize]; 2] = [&[0, 1, 4], &[2, 3]];
     for col in layout {
         let column = commands
             .spawn((
@@ -291,11 +300,14 @@ mod tests {
             "T",
             "G",
             "Click",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
+            "1-5",
+            "Tab",
+            "P",
+            "Z",
+            "X",
+            "C",
+            "V",
+            "N",
             "Space",
             "Backspace",
             "Enter",
@@ -307,7 +319,21 @@ mod tests {
             assert!(keys().contains(&k), "help does not list {k}: {listed}");
         }
         let groups: Vec<_> = HELP.iter().map(|(g, _)| *g).collect();
-        assert_eq!(groups, ["Camera", "Machine", "Roast", "Display"]);
+        assert_eq!(
+            groups,
+            ["Stations", "Photo camera", "Machine", "Roast", "Display"]
+        );
+    }
+
+    #[test]
+    fn part_keys_in_the_help_match_the_bindings() {
+        for ((key, _), listed) in crate::roaster::PART_KEYS
+            .iter()
+            .zip(["Z", "X", "C", "V", "N"])
+        {
+            assert_eq!(format!("{key:?}"), format!("Key{listed}"));
+            assert!(keys().contains(&listed));
+        }
     }
 
     #[test]

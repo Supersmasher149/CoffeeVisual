@@ -10,6 +10,8 @@ mod bean_material;
 mod controls;
 mod cycle;
 mod demo;
+#[cfg(test)]
+pub use controls::PART_KEYS;
 pub use controls::{RoasterCommand, RoasterControls};
 pub use cycle::{CycleAction, RoastCycle, bean_swatch, first_crack, format_clock};
 pub use demo::{CameraView, headless};
@@ -18,6 +20,7 @@ pub use settings::{
     step_in, thousands,
 };
 pub use shared::{PhysicsMode, RoastPhase};
+pub use station::{CameraMode, CameraRig, ReduceMotion, Station, StationAccess, StationRequest};
 mod look;
 mod materials;
 pub(crate) mod mesh;
@@ -27,6 +30,7 @@ mod settings;
 mod shared;
 #[cfg(test)]
 mod smoke;
+mod station;
 pub(crate) mod textures;
 
 use bevy::prelude::*;

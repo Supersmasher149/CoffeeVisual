@@ -12,6 +12,7 @@ use super::help::{HelpOpen, ShowHelpHint};
 use super::style::*;
 use super::{UiOverlay, UiPointer, UiSlots};
 use crate::fps::ShowFps;
+use crate::roaster::ReduceMotion;
 use crate::roaster::{
     BEAN_STEPS, BeanSettling, PhysicsMode, RoastCycle, RoastPhase, SPEED_STEPS, Settings,
     SettingsRequest, Step, can_step, speed_label, step_in, thousands,
@@ -40,6 +41,7 @@ pub enum Control {
     SpeedDown,
     SpeedUp,
     Scenery,
+    ReduceMotion,
     Fps,
     HelpHint,
 }
@@ -50,6 +52,7 @@ pub enum Action {
     Request(SettingsRequest),
     /// Show (`true`) or hide the room.
     Scenery(bool),
+    ToggleReduceMotion,
     ToggleFps,
     ToggleHelpHint,
 }
@@ -73,6 +76,7 @@ impl Control {
                 Action::Request(Speed(step_in(&SPEED_STEPS, settings.speed, Step::Up)))
             }
             Self::Scenery => Action::Scenery(!scenery),
+            Self::ReduceMotion => Action::ToggleReduceMotion,
             Self::Fps => Action::ToggleFps,
             Self::HelpHint => Action::ToggleHelpHint,
         }
@@ -87,6 +91,7 @@ pub struct View {
     pub phase: RoastPhase,
     pub settling: bool,
     pub scenery: bool,
+    pub reduce_motion: bool,
     pub fps: bool,
     pub hint: bool,
 }
@@ -104,7 +109,7 @@ impl View {
                 s.can_change_speed() && can_step(&SPEED_STEPS, s.speed, Step::Down)
             }
             Control::SpeedUp => s.can_change_speed() && can_step(&SPEED_STEPS, s.speed, Step::Up),
-            Control::Scenery | Control::Fps | Control::HelpHint => true,
+            Control::Scenery | Control::ReduceMotion | Control::Fps | Control::HelpHint => true,
         }
     }
 
@@ -113,6 +118,7 @@ impl View {
         match control {
             Control::Physics => self.mode != PhysicsMode::Off,
             Control::Scenery => self.scenery,
+            Control::ReduceMotion => self.reduce_motion,
             Control::Fps => self.fps,
             Control::HelpHint => self.hint,
             _ => false,
@@ -185,6 +191,7 @@ enum Value {
     Speed,
     Physics,
     Scenery,
+    ReduceMotion,
     Fps,
     HelpHint,
     Note,
@@ -397,6 +404,14 @@ fn spawn_settings(
     commands.spawn((separator_h(), ChildOf(panel_id)));
     let r = row(&mut commands, "Scenery", None);
     toggle(&mut commands, r, Control::Scenery, Value::Scenery, "On");
+    let r = row(&mut commands, "Reduce motion", None);
+    toggle(
+        &mut commands,
+        r,
+        Control::ReduceMotion,
+        Value::ReduceMotion,
+        "Off",
+    );
     let r = row(&mut commands, "FPS counter", Some("F3"));
     toggle(&mut commands, r, Control::Fps, Value::Fps, "On");
     let r = row(&mut commands, "Help hint", Some("H"));
@@ -506,6 +521,7 @@ fn click_controls(
     scenery: Res<Scenery>,
     mut requests: MessageWriter<SettingsRequest>,
     mut room: MessageWriter<SceneryRequest>,
+    mut reduce: ResMut<ReduceMotion>,
     mut fps: ResMut<ShowFps>,
     mut hint: ResMut<ShowHelpHint>,
 ) {
@@ -520,6 +536,7 @@ fn click_controls(
             Action::Scenery(on) => {
                 room.write(SceneryRequest(on));
             }
+            Action::ToggleReduceMotion => reduce.0 = !reduce.0,
             Action::ToggleFps => fps.0 = !fps.0,
             Action::ToggleHelpHint => hint.0 = !hint.0,
         }
@@ -534,6 +551,7 @@ fn refresh(
     cycle: Res<RoastCycle>,
     settling: Res<BeanSettling>,
     scenery: Res<Scenery>,
+    reduce: Res<ReduceMotion>,
     fps: Res<ShowFps>,
     hint: Res<ShowHelpHint>,
     mut last: Local<Option<View>>,
@@ -548,6 +566,7 @@ fn refresh(
         phase: cycle.phase,
         settling: settling.0,
         scenery: scenery.0,
+        reduce_motion: reduce.0,
         fps: fps.0,
         hint: hint.0,
     };
@@ -571,6 +590,7 @@ fn refresh(
             Value::Speed => speed_label(view.settings.speed),
             Value::Physics => view.physics_text().to_string(),
             Value::Scenery => on_off(view.scenery).to_string(),
+            Value::ReduceMotion => on_off(view.reduce_motion).to_string(),
             Value::Fps => on_off(view.fps).to_string(),
             Value::HelpHint => on_off(view.hint).to_string(),
             Value::Note => {
@@ -619,8 +639,24 @@ mod tests {
             phase,
             settling: false,
             scenery: true,
+            reduce_motion: false,
             fps: true,
             hint: true,
+        }
+    }
+
+    #[test]
+    fn reduce_motion_toggles_any_time() {
+        let s = Settings::new(3_000, true);
+        let m = PhysicsMode::Custom;
+        assert_eq!(
+            Control::ReduceMotion.action(&s, m, true),
+            Action::ToggleReduceMotion
+        );
+        for phase in [RoastPhase::Idle, RoastPhase::Roast, RoastPhase::Cool] {
+            let v = view(phase);
+            assert!(v.enabled(Control::ReduceMotion));
+            assert!(!v.lit(Control::ReduceMotion));
         }
     }
 
@@ -791,6 +827,7 @@ mod tests {
             .init_resource::<BeanSettling>()
             .init_resource::<ShowFps>()
             .init_resource::<ShowHelpHint>()
+            .init_resource::<ReduceMotion>()
             .insert_resource(Scenery(true))
             .add_systems(Update, refresh);
         let spawn = |app: &mut App, v: Value| {

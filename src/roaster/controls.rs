@@ -218,17 +218,23 @@ fn track_drag(
     }
 }
 
+/// The part toggles' keys, in the order hopper gate, discharge gate, trier, drum,
+/// agitator. The digits `1`-`5` are the station keys (`station.rs`), so these are
+/// letters that clash with no other key (`F B L R T G` views, `H`, `S`, `P`).
+pub const PART_KEYS: [(KeyCode, RoasterCommand); 5] = [
+    (KeyCode::KeyZ, RoasterCommand::ToggleHopperGate),
+    (KeyCode::KeyX, RoasterCommand::ToggleDischarge),
+    (KeyCode::KeyC, RoasterCommand::ToggleTrier),
+    (KeyCode::KeyV, RoasterCommand::ToggleDrum),
+    (KeyCode::KeyN, RoasterCommand::ToggleAgitator),
+];
+
 fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<RoasterCommand>) {
     use RoasterCommand::*;
-    for (key, cmd) in [
-        (KeyCode::Digit1, ToggleHopperGate),
-        (KeyCode::Digit2, ToggleDischarge),
-        (KeyCode::Digit3, ToggleTrier),
-        (KeyCode::Digit4, ToggleDrum),
-        (KeyCode::Digit5, ToggleAgitator),
-        (KeyCode::Space, EmergencyStop),
-        (KeyCode::Backspace, Reset),
-    ] {
+    for (key, cmd) in PART_KEYS
+        .into_iter()
+        .chain([(KeyCode::Space, EmergencyStop), (KeyCode::Backspace, Reset)])
+    {
         if keys.just_pressed(key) {
             out.write(cmd);
         }

@@ -77,6 +77,8 @@ The flow goes through the stations in order, with smooth fly-overs like today's 
 - **A station is only reachable when its input exists**: the bench needs a cooled batch; cupping needs a bagged batch (a sample is pulled before bagging in later versions).
 - Station shortcuts in the strip along the top (see section 5) let experienced players jump with `1` to `5`; the old `1` to `5` part toggles move to the console itself (see 5.1).
 
+> **As built (slice task 6).** Part toggles moved to `Z X C V N`. The HUD hides for a move and returns at the end instead of fading (Bevy 0.18 UI has no per-node opacity). The Room view is a long-lens perspective (22 degrees), not orthographic, and hides the ceiling beams while the camera is above them. The app still starts in Photo mode until the game flow (task 7) starts it at a station.
+
 > **Technical notes.** `CameraView` is already a message with a fly-in; a `Station` enum plus a table of (focus point, distance, yaw, pitch, height) per station extends it. The orbit camera stays on the same entity, so `Hdr`, bloom, AgX and the environment light carry over. A fixed station disables orbit input; photo mode re-enables it.
 
 ---
