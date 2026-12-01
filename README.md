@@ -17,7 +17,7 @@ The first build compiles all of Bevy and takes several minutes; later builds are
 
 ### Native macOS app
 
-To build a double-clickable app, run `scripts/package-macos.sh` (or double-click `scripts/package-macos.command` in Finder). It produces `dist/CoffeeVisual.app`, which runs without a terminal; open it from Finder or with `open dist/CoffeeVisual.app`. The script builds in release mode, so the first run takes a while; pass `--debug` for a quicker dev-profile build. The app is ad-hoc signed for local use and is not notarized.
+To build a double-clickable app, make sure Python 3 is installed, then run `scripts/package-macos.sh` (or double-click `scripts/package-macos.command` in Finder). It produces `dist/CoffeeVisual.app`, which runs without a terminal; open it from Finder or with `open dist/CoffeeVisual.app`. Pass `--out DIR` to choose another output directory. The script builds in release mode using a separate Cargo cache at `target/macos-package`, so the first run takes a while; pass `--debug` for a quicker dev-profile build. The app is ad-hoc signed for local use and is not notarized.
 
 ## Controls
 

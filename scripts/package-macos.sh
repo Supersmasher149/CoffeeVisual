@@ -3,9 +3,14 @@
 # package-macos.sh - build CoffeeVisual and wrap it in a double-clickable .app
 #
 # The app embeds all of its assets (font via include_bytes!, shader via
-# embedded_asset!), so the bundle contains only the binary and Info.plist.
+# embedded_asset!), so the bundle needs no external assets at runtime.
 
 set -euo pipefail
+
+# The interactive wrapper captures only the path offered for opening.
+if [ "${COFFEEVISUAL_PACKAGE_RESULT:-}" = 1 ]; then
+    exec 3>&1 1>&2
+fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="CoffeeVisual"
@@ -79,18 +84,39 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
-if [ "$PROFILE" = "release" ]; then
-    echo "==> Building coffee_visual (release)"
-    cargo build --locked --release --bin coffee_visual
-else
-    echo "==> Building coffee_visual (debug)"
-    cargo build --locked --bin coffee_visual
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "error: Python 3 is required to read Cargo build output" >&2
+    exit 1
 fi
 
-TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
-BIN="$TARGET_DIR/$PROFILE/coffee_visual"
-if [ ! -x "$BIN" ]; then
-    echo "error: built binary not found at $BIN" >&2
+# Keep packaging artifacts separate from the target directory worktrees may share.
+# Cargo reports the executable path, including any configured target triple.
+BUILD_ARGS=(--locked --bin coffee_visual --target-dir "$ROOT/target/macos-package"
+    --message-format=json-render-diagnostics)
+if [ "$PROFILE" = "release" ]; then
+    BUILD_ARGS+=(--release)
+fi
+
+echo "==> Building coffee_visual ($PROFILE)"
+BIN="$(cargo build "${BUILD_ARGS[@]}" | python3 -c '
+import json
+import sys
+
+executable = None
+for line in sys.stdin:
+    if not line.startswith("{"):
+        continue
+    message = json.loads(line)
+    if message.get("reason") != "compiler-artifact":
+        continue
+    target = message["target"]
+    if target["name"] == "coffee_visual" and "bin" in target["kind"]:
+        executable = message.get("executable")
+if executable:
+    print(executable)
+')"
+if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
+    echo "error: Cargo did not report a usable coffee_visual executable${BIN:+: $BIN}" >&2
     exit 1
 fi
 
@@ -101,6 +127,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
 chmod +x "$APP/Contents/MacOS/$APP_NAME"
+cp LICENSE "$APP/Contents/Resources/LICENSE"
+cp assets/fonts/FiraMono-LICENSE.txt "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -155,4 +183,6 @@ echo "Open it with: open \"$ABS_APP\""
 
 if [ "$OPEN_APP" -eq 1 ]; then
     open "$ABS_APP"
+elif [ "${COFFEEVISUAL_PACKAGE_RESULT:-}" = 1 ]; then
+    printf '%s\n' "$ABS_APP" >&3
 fi
