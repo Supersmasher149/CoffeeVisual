@@ -11,7 +11,7 @@
 - A real small roastery is a **thin-margin, working-capital business**: green coffee is more than half of cost, a 12 kg roast loses about 15% of its weight, and the hard part is not making coffee but *selling all of it fresh* at a price that covers rent, wages and the next sack of green.
 - The roast the player performs already maps onto the business: one 12 kg batch of green yields about 10 kg roasted, which is about 30 bags of 340 g. A full cycle is about 77 s of real time today, so **one batch is a natural unit of play and of money**.
 - Proposed economy: cash, green stock (lots with origin, score and age), roasted stock (batches that go stale), reputation, and orders from three channels. Five equations drive everything (section 3).
-- A new player should reach the first real upgrade after **about 6 to 7 in-game days, or 25 to 30 minutes of play**, and should never hit a dead end (a "rescue" order and a cheap cheap-lot always exist).
+- A new player should reach the first real upgrade after **about 6 to 7 in-game days, or 25 to 30 minutes of play**, and should never hit a dead end (a "rescue" order and a cheap commodity lot always exist).
 - The smallest vertical slice is a one-origin-pair, retail-only loop with a buy screen, a stock screen and a day-end ledger, about a week of work, reusing the existing roast cycle and sacks on pallets.
 
 ---
