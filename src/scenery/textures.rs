@@ -348,6 +348,103 @@ pub fn burlap_sack(n: usize, print: &Print, seed: u32) -> Image {
     from_pixels(n, true, px)
 }
 
+/// Hazard tape: black and yellow diagonal stripes, one repeat per 7 cm of tape
+/// (UVs are world metres / 0.07), scuffed and dirty. Tileable. sRGB.
+pub fn hazard_tape(n: usize) -> Image {
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let mut px = Vec::with_capacity(n * n * 4);
+    for py in 0..n {
+        for pxl in 0..n {
+            let (u, v) = ((pxl as f32 + 0.5) / n as f32, (py as f32 + 0.5) / n as f32);
+            let stripe = ((u + v) * 2.0).rem_euclid(1.0);
+            // A soft edge between the bands.
+            let yellow = ((stripe - 0.5).abs() * 2.0 - 0.5).clamp(-0.06, 0.06) / 0.12 + 0.5;
+            let wear = fbm(u, v, 4, 4, 301);
+            let dirt = 0.72 + 0.4 * wear;
+            let scuff = (value_noise(u, v, 40, 302) - 0.8).max(0.0) * 2.5;
+            let y = [0.92, 0.68, 0.04];
+            let k = [0.04, 0.04, 0.045];
+            for c in 0..3 {
+                let base = k[c] + (y[c] - k[c]) * yellow;
+                let lit = base * dirt + scuff * 0.35;
+                px.push(q(lit));
+            }
+            px.push(255);
+        }
+    }
+    from_pixels(n, true, px)
+}
+
+/// A roast log sheet on a clipboard (not tiled): ruled paper with a header, a
+/// temperature curve over a grid and scribbled rows. sRGB.
+pub fn roast_log(n: usize) -> Image {
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let nf = n as f32;
+    let mut px = Vec::with_capacity(n * n * 4);
+    for py in 0..n {
+        for pxl in 0..n {
+            let (u, v) = ((pxl as f32 + 0.5) / nf, (py as f32 + 0.5) / nf);
+            let grain = 0.97 + 0.05 * value_noise(u, v, 64, 311);
+            let mut c = [0.94 * grain, 0.92 * grain, 0.85 * grain];
+            let ink = |c: &mut [f32; 3], rgb: [f32; 3], a: f32| {
+                for i in 0..3 {
+                    c[i] += (rgb[i] - c[i]) * a;
+                }
+            };
+            // Ruled lines below the graph, a red margin.
+            if v > 0.66 {
+                let line = ((v - 0.66) * 16.0).fract();
+                if line < 0.05 {
+                    ink(&mut c, [0.55, 0.65, 0.82], 0.7);
+                }
+            }
+            if (u - 0.09).abs() < 0.004 {
+                ink(&mut c, [0.8, 0.3, 0.3], 0.6);
+            }
+            // Header: a title bar and short scribbled words.
+            if v < 0.12 {
+                let word = (u * 9.0) as i32;
+                let w = 0.4 + 0.6 * hash(word, 1, 312);
+                let inside = (u * 9.0).fract() < w;
+                if inside && v > 0.04 && v < 0.08 {
+                    ink(&mut c, [0.12, 0.12, 0.18], 0.85);
+                }
+            }
+            // The graph: fine grid, axes and a roast curve (drop, then climb).
+            if (0.16..0.62).contains(&v) && (0.08..0.95).contains(&u) {
+                if ((u * 10.0).fract() < 0.03) || (((v - 0.16) * 10.0 / 0.46 * 0.5).fract() < 0.04)
+                {
+                    ink(&mut c, [0.6, 0.7, 0.85], 0.45);
+                }
+                let t = (u - 0.08) / 0.87;
+                let curve = 0.28 + 0.72 * (1.0 - (1.0 - t).powf(1.7))
+                    - 0.3 * (-((t - 0.07) / 0.05).powi(2)).exp();
+                let vc = 0.62 - 0.46 * curve;
+                if (v - vc).abs() < 0.007 {
+                    ink(&mut c, [0.55, 0.1, 0.08], 0.9);
+                }
+                // A second, flatter line: rate of rise.
+                let vr = 0.62 - 0.2 * (0.4 + 0.5 * (-t * 3.0).exp());
+                if (v - vr).abs() < 0.005 {
+                    ink(&mut c, [0.1, 0.2, 0.5], 0.8);
+                }
+            }
+            // Scribbled rows of numbers below.
+            if v > 0.68 {
+                let row = ((v - 0.66) * 16.0) as i32;
+                let col = (u * 24.0) as i32;
+                let on = hash(col, row, 313) > 0.35 && (u * 24.0).fract() > 0.2;
+                let mid = ((v - 0.66) * 16.0).fract();
+                if on && u > 0.12 && (0.3..0.7).contains(&mid) && hash(col, row, 314) > 0.3 {
+                    ink(&mut c, [0.12, 0.12, 0.18], 0.7);
+                }
+            }
+            px.extend([q(c[0]), q(c[1]), q(c[2]), 255]);
+        }
+    }
+    from_pixels(n, true, px)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -333,6 +333,18 @@ fn setup_shots(mut commands: Commands) {
                 2.0,
                 Vec3::new(-0.9, 0.4, -1.4),
             ),
+            // The finishing props: the packing bench, the shelf, the extinguisher
+            // with its sign, and the floor drain with the hazard tape.
+            ("bench_close", 0.2, 0.28, 1.9, Vec3::new(2.3, 0.95, -1.9)),
+            ("shelf_close", 0.1, 0.08, 1.5, Vec3::new(2.45, 1.6, -2.15)),
+            (
+                "extinguisher_close",
+                0.25,
+                0.1,
+                1.4,
+                Vec3::new(0.35, 1.3, -2.2),
+            ),
+            ("floor_close", 0.5, 0.55, 2.8, Vec3::new(1.5, 0.0, -0.4)),
             (
                 "pallet_close",
                 FRAC_PI_2,
