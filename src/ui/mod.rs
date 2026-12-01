@@ -207,8 +207,14 @@ mod preview {
     }
 
     fn pin(pin: Res<Pin>, mut cycle: ResMut<RoastCycle>) {
-        cycle.phase = pin.0;
-        cycle.elapsed = pin.1;
+        // The roast phase runs the auto recipe up to the pinned second (once), so the
+        // temperature, first crack and colour come from the model.
+        if pin.0 == RoastPhase::Roast {
+            cycle.pin_roast(pin.1);
+        } else {
+            cycle.phase = pin.0;
+            cycle.elapsed = pin.1;
+        }
     }
 
     #[cfg(test)]
@@ -221,10 +227,10 @@ mod preview {
             assert_eq!(state(" idle ").map(|s| s.0), Some(RoastPhase::Idle));
             assert!(state("bogus").is_none());
             let (p, e) = state("roast").unwrap();
-            assert!(
-                crate::roaster::first_crack(p, e),
-                "roast preview shows first crack"
-            );
+            let mut cycle = RoastCycle::default();
+            assert_eq!(p, RoastPhase::Roast);
+            cycle.pin_roast(e);
+            assert!(cycle.first_crack(), "roast preview shows first crack");
         }
     }
 }

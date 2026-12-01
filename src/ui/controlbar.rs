@@ -1,5 +1,6 @@
 //! The clickable control bar along the bottom centre: cycle buttons, the five
-//! machine toggles, E-STOP and Reset, and the camera views.
+//! machine toggles, E-STOP and Reset, the gas and airflow dials with Pause, and the
+//! camera views.
 //!
 //! Every button sends the same message its key sends ([`CycleAction`],
 //! [`RoasterCommand`], [`CameraView`]); there is no logic of its own beyond what
@@ -7,13 +8,15 @@
 
 use super::style::*;
 use super::{UiPointer, UiSlots};
+use crate::roaster::DIAL_KEYS;
 use crate::roaster::{
     BeanSettling, CameraView, CycleAction, RoastCycle, RoastPhase, RoasterCommand, RoasterControls,
+    Settings, SettingsRequest,
 };
 use bevy::prelude::*;
 
 /// What a bar button does.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub enum BarAction {
     /// Enter: Start / Next phase / New roast.
     Next,
@@ -26,15 +29,23 @@ pub enum BarAction {
     Agitator,
     EStop,
     Reset,
+    GasDown,
+    GasUp,
+    AirDown,
+    AirUp,
+    /// `.`: pause and resume.
+    Pause,
     View(CameraView),
 }
 
 /// The message a button sends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Dispatch {
     Cycle(CycleAction),
     Roaster(RoasterCommand),
     View(CameraView),
+    /// Flip pause (the message depends on the current state, see `clicks`).
+    TogglePause,
 }
 
 impl BarAction {
@@ -45,6 +56,9 @@ impl BarAction {
         Self::Drum,
         Self::Agitator,
     ];
+
+    /// The heat dials, in the order of [`DIAL_KEYS`] (up and down are gas).
+    pub const DIALS: [BarAction; 4] = [Self::GasUp, Self::GasDown, Self::AirUp, Self::AirDown];
 
     /// The same message the matching key sends.
     pub fn dispatch(self) -> Dispatch {
@@ -59,6 +73,11 @@ impl BarAction {
             Self::Agitator => Dispatch::Roaster(ToggleAgitator),
             Self::EStop => Dispatch::Roaster(EmergencyStop),
             Self::Reset => Dispatch::Roaster(Reset),
+            Self::GasUp => Dispatch::Roaster(DIAL_KEYS[0].1),
+            Self::GasDown => Dispatch::Roaster(DIAL_KEYS[1].1),
+            Self::AirUp => Dispatch::Roaster(DIAL_KEYS[2].1),
+            Self::AirDown => Dispatch::Roaster(DIAL_KEYS[3].1),
+            Self::Pause => Dispatch::TogglePause,
             Self::View(v) => Dispatch::View(v),
         }
     }
@@ -75,6 +94,11 @@ impl BarAction {
             Self::Agitator => "N",
             Self::EStop => "Space",
             Self::Reset => "Backspace",
+            Self::GasUp => "Up",
+            Self::GasDown => "Down",
+            Self::AirUp => "Right",
+            Self::AirDown => "Left",
+            Self::Pause => ".",
             Self::View(CameraView::Front) => "F",
             Self::View(CameraView::Back) => "B",
             Self::View(CameraView::Left) => "L",
@@ -96,6 +120,11 @@ impl BarAction {
             Self::Agitator => "Agitator",
             Self::EStop => "E-STOP",
             Self::Reset => "Reset",
+            Self::GasUp => "Gas +",
+            Self::GasDown => "Gas -",
+            Self::AirUp => "Air +",
+            Self::AirDown => "Air -",
+            Self::Pause => "Pause",
             Self::View(CameraView::Front) => "Front",
             Self::View(CameraView::Back) => "Back",
             Self::View(CameraView::Left) => "Left",
@@ -106,8 +135,15 @@ impl BarAction {
     }
 
     /// Lit when the part it toggles is on (open, out or running).
+    #[cfg(test)]
     pub fn lit(self, c: &RoasterControls) -> bool {
+        self.lit_with(c, false)
+    }
+
+    /// As [`Self::lit`], and Pause is lit while time is stopped.
+    pub fn lit_with(self, c: &RoasterControls, paused: bool) -> bool {
         match self {
+            Self::Pause => paused,
             Self::Hopper => c.hopper_gate_open,
             Self::Discharge => c.discharge_gate_open,
             Self::Trier => c.trier_out,
@@ -137,6 +173,7 @@ pub fn next_label(phase: RoastPhase) -> &'static str {
     match phase {
         RoastPhase::Idle => "Start",
         RoastPhase::Done => "New roast",
+        RoastPhase::Roast => "Drop",
         _ => "Next phase",
     }
 }
@@ -199,6 +236,22 @@ fn spawn_bar(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
     put(&mut commands, main, BarAction::EStop);
     put(&mut commands, main, BarAction::Reset);
 
+    let heat = row(&mut commands);
+    commands.entity(heat).insert(Node {
+        column_gap: Val::Px(5.0),
+        align_items: AlignItems::Center,
+        ..default()
+    });
+    commands.spawn((text(font, FONT_SMALL, TEXT_DIM, "HEAT"), ChildOf(heat)));
+    for action in BarAction::DIALS.into_iter().chain([BarAction::Pause]) {
+        commands.spawn((
+            action,
+            chip_button(font, action.label(), action.key()),
+            ChildOf(heat),
+        ));
+    }
+    commands.spawn((text(font, FONT_SMALL, TEXT_DIM, "[ ] speed"), ChildOf(heat)));
+
     let views = row(&mut commands);
     commands.entity(views).insert(Node {
         column_gap: Val::Px(5.0),
@@ -223,18 +276,20 @@ fn update_states(
     controls: Res<RoasterControls>,
     cycle: Res<RoastCycle>,
     settling: Res<BeanSettling>,
+    settings: Res<Settings>,
     mut last_phase: Local<Option<RoastPhase>>,
     mut buttons: Query<(&BarAction, &mut ButtonState, &Children)>,
     mut labels: Query<&mut Text, With<ButtonLabel>>,
 ) {
     let phase_changed = *last_phase != Some(cycle.phase);
-    if !controls.is_changed() && !phase_changed && !settling.is_changed() {
+    if !controls.is_changed() && !phase_changed && !settling.is_changed() && !settings.is_changed()
+    {
         return;
     }
     *last_phase = Some(cycle.phase);
     for (action, mut state, children) in &mut buttons {
         let want = ButtonState {
-            lit: action.lit(&controls),
+            lit: action.lit_with(&controls, settings.paused),
             enabled: action.enabled(cycle.phase, settling.0),
         };
         if *state != want {
@@ -257,6 +312,8 @@ fn clicks(
     mut cycle: MessageWriter<CycleAction>,
     mut roaster: MessageWriter<RoasterCommand>,
     mut views: MessageWriter<CameraView>,
+    settings: Res<Settings>,
+    mut requests: MessageWriter<SettingsRequest>,
 ) {
     for (action, state, interaction) in &buttons {
         if *interaction != Interaction::Pressed || !state.enabled {
@@ -267,6 +324,7 @@ fn clicks(
             Dispatch::Cycle(a) => drop(cycle.write(a)),
             Dispatch::Roaster(c) => drop(roaster.write(c)),
             Dispatch::View(v) => drop(views.write(v)),
+            Dispatch::TogglePause => drop(requests.write(SettingsRequest::Pause(!settings.paused))),
         };
     }
 }
@@ -309,6 +367,20 @@ mod tests {
             let letter = format!("{:?}", v.key()).replace("Key", "");
             assert_eq!(BarAction::View(v).key(), letter, "{v:?}");
         }
+    }
+
+    #[test]
+    fn heat_buttons_send_what_the_dial_keys_send() {
+        for (action, (key, cmd)) in BarAction::DIALS.iter().zip(DIAL_KEYS) {
+            let name = format!("{key:?}").replace("Arrow", "");
+            assert_eq!(action.key(), name, "{action:?}");
+            assert_eq!(action.dispatch(), Dispatch::Roaster(cmd), "{action:?}");
+        }
+        assert_eq!(BarAction::Pause.key(), ".");
+        assert_eq!(crate::roaster::PAUSE_KEY, KeyCode::Period);
+        assert_eq!(BarAction::Pause.dispatch(), Dispatch::TogglePause);
+        let c = RoasterControls::default();
+        assert!(!BarAction::Pause.lit_with(&c, false) && BarAction::Pause.lit_with(&c, true));
     }
 
     #[test]
@@ -356,7 +428,8 @@ mod tests {
     #[test]
     fn next_label_follows_the_phase() {
         assert_eq!(next_label(RoastPhase::Idle), "Start");
-        assert_eq!(next_label(RoastPhase::Roast), "Next phase");
+        assert_eq!(next_label(RoastPhase::Roast), "Drop");
+        assert_eq!(next_label(RoastPhase::Cool), "Next phase");
         assert_eq!(next_label(RoastPhase::Done), "New roast");
     }
 }

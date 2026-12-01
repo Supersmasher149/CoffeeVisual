@@ -9,7 +9,8 @@
 //! `Enter` starts the cycle, skips to the next phase, or resets after `Done`;
 //! `Esc` aborts with an emergency stop. Both are [`CycleAction`] messages.
 //!
-//! - `phase`: the state machine, the temperature curve and the colour ramp.
+//! - `phase`: the state machine, the heat model it steps, the bean temperature and the
+//!   colour ramp.
 //! - `script`: the scripted bean paths ([`script::Bean`], poses).
 //! - `beans`: bean spawning, the shared material and the per-frame update.
 //! - `respawn`: applying the settings pop-up's requests.
@@ -26,14 +27,36 @@ mod script;
 pub(crate) use beans::{BEAN_DEMO_SCALE, animate_beans, spawn_beans};
 #[cfg(test)]
 pub use phase::desired_controls;
-pub use phase::{RoastCycle, bean_swatch, first_crack, format_clock};
+pub use phase::{RoastCycle, RoastEnd, format_clock};
 pub(crate) use respawn::{RespawnBeans, apply_settings};
 pub(crate) use script::Bean;
 
-use super::controls::{RoasterCommand, RoasterControls, drive_rotors};
-use super::settings::{BeanSettling, Settings, SettingsRequest, sim_dt};
+use super::controls::{RoasterCommand, RoasterControls, apply_commands, drive_rotors};
+use super::settings::{BeanSettling, GAME_SPEEDS, Settings, SettingsRequest, Step, step_in};
 use super::shared::{RoastPhase, bean_count};
+use crate::game::{COLOMBIA, Lot};
 use bevy::prelude::*;
+
+/// The lot in the roaster. Colombia until the buy station exists; the later game state
+/// sets it. The cycle copies it into the drum before the roast starts.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct CurrentLot(pub Lot);
+
+impl Default for CurrentLot {
+    fn default() -> Self {
+        Self(COLOMBIA)
+    }
+}
+
+/// Pause / resume.
+pub const PAUSE_KEY: KeyCode = KeyCode::Period;
+/// Slower and faster game speed.
+pub const SPEED_KEYS: (KeyCode, KeyCode) = (KeyCode::BracketLeft, KeyCode::BracketRight);
+
+/// The dials count as touched when they differ from what the cycle last wrote by this much.
+const STEER_EPS: f32 = 0.5;
+/// Auto only sends a dial command when it is this far from the target.
+const SEND_EPS: f32 = 0.05;
 
 /// A request to the roast cycle. The keyboard (`Enter`, `Esc`) and the on-screen
 /// buttons both send these; nothing else drives the cycle by hand.
@@ -43,6 +66,31 @@ pub enum CycleAction {
     Next,
     /// Esc: back to Idle with an emergency stop.
     Abort,
+}
+
+/// The time keys: `.` pauses and resumes, `[` and `]` step the game speed.
+fn time_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    settings: Res<Settings>,
+    mut out: MessageWriter<SettingsRequest>,
+) {
+    if keys.just_pressed(PAUSE_KEY) {
+        out.write(SettingsRequest::Pause(!settings.paused));
+    }
+    if keys.just_pressed(SPEED_KEYS.0) {
+        out.write(SettingsRequest::Speed(step_in(
+            &GAME_SPEEDS,
+            settings.speed,
+            Step::Down,
+        )));
+    }
+    if keys.just_pressed(SPEED_KEYS.1) {
+        out.write(SettingsRequest::Speed(step_in(
+            &GAME_SPEEDS,
+            settings.speed,
+            Step::Up,
+        )));
+    }
 }
 
 fn cycle_keys(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<CycleAction>) {
@@ -62,10 +110,12 @@ fn want_action(want: Option<CycleAction>, phase: RoastPhase) -> Option<CycleActi
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drive_cycle(
     time: Res<Time>,
-    settings: Res<Settings>,
+    mut settings: ResMut<Settings>,
     settling: Res<BeanSettling>,
+    lot: Res<CurrentLot>,
     mut actions: MessageReader<CycleAction>,
     controls: Res<RoasterControls>,
     mut cycle: ResMut<RoastCycle>,
@@ -78,6 +128,26 @@ fn drive_cycle(
     }
     let mut cur = *controls;
     let mut sent: Vec<RoasterCommand> = Vec::new();
+    if cycle.phase != RoastPhase::Roast && cycle.lot != lot.0 {
+        cycle.lot = lot.0;
+    }
+    // Auto roast: on until the player touches the gas or airflow (the dials no longer
+    // read what the cycle last set), and always on in bench and record runs.
+    if settings.auto_roast && !cycle.auto {
+        cycle.auto_sent = (cur.gas, cur.air); // switched back on: start from the dials
+    }
+    let steered = (cur.gas - cycle.auto_sent.0).abs() > STEER_EPS
+        || (cur.air - cycle.auto_sent.1).abs() > STEER_EPS;
+    if settings.auto_roast && steered {
+        settings.auto_roast = false;
+    }
+    cycle.auto = settings.auto_roast;
+    cycle.gas = cur.gas;
+    cycle.air = cur.air;
+    // Opening the discharge gate during the roast is the drop.
+    if cycle.phase == RoastPhase::Roast && cur.discharge_gate_open {
+        cycle.end_roast(RoastEnd::Player);
+    }
     // Abort wins over Next, as Esc did over Enter.
     let want = actions.read().fold(None, |acc, a| match (acc, a) {
         (Some(CycleAction::Abort), _) => acc,
@@ -90,9 +160,21 @@ fn drive_cycle(
             cur.apply(RoasterCommand::EmergencyStop);
         }
         Some(CycleAction::Next) => cycle.press_enter(),
-        None => cycle.step(sim_dt(time.delta_secs(), settings.speed)),
+        None => cycle.step(settings.sim_dt(time.delta_secs())),
     }
     sent.extend(cycle.sync(&cur));
+    if cycle.auto {
+        let (gas, air) = cycle.auto_dials();
+        if (gas - cur.gas).abs() > SEND_EPS {
+            sent.push(RoasterCommand::SetGas(gas));
+            cur.apply(RoasterCommand::SetGas(gas));
+        }
+        if (air - cur.air).abs() > SEND_EPS {
+            sent.push(RoasterCommand::SetAir(air));
+            cur.apply(RoasterCommand::SetAir(air));
+        }
+        cycle.auto_sent = (cur.gas, cur.air);
+    }
     for cmd in sent {
         out.write(cmd);
     }
@@ -107,6 +189,7 @@ impl Plugin for CyclePlugin {
         let locked = std::env::var_os("COFFEEVISUAL_BENCH").is_some()
             || std::env::var_os("COFFEEVISUAL_RECORD").is_some();
         app.init_resource::<RoastCycle>()
+            .init_resource::<CurrentLot>()
             .insert_resource(Settings::new(bean_count(), locked))
             .init_resource::<BeanSettling>()
             .add_message::<CycleAction>()
@@ -118,7 +201,8 @@ impl Plugin for CyclePlugin {
                 (
                     apply_settings,
                     cycle_keys,
-                    drive_cycle,
+                    time_keys,
+                    drive_cycle.after(apply_commands),
                     animate_beans.after(drive_rotors),
                 )
                     .chain(),

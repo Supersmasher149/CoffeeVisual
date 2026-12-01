@@ -12,11 +12,16 @@ mod cycle;
 mod demo;
 #[cfg(test)]
 pub use controls::PART_KEYS;
-pub use controls::{RoasterCommand, RoasterControls};
-pub use cycle::{CycleAction, RoastCycle, bean_swatch, first_crack, format_clock};
+pub use controls::{DIAL_KEYS, RoasterCommand, RoasterControls};
+#[allow(unused_imports)] // for the later game state and HUD
+pub use cycle::{
+    CurrentLot, CycleAction, PAUSE_KEY, RoastCycle, RoastEnd, SPEED_KEYS, format_clock,
+};
 pub use demo::{CameraView, headless};
+#[cfg(test)]
+pub use settings::SPEED_STEPS;
 pub use settings::{
-    BEAN_STEPS, BeanSettling, SPEED_STEPS, Settings, SettingsRequest, Step, can_step, speed_label,
+    BEAN_STEPS, BeanSettling, GAME_SPEEDS, Settings, SettingsRequest, Step, can_step, speed_label,
     step_in, thousands,
 };
 pub use shared::{PhysicsMode, RoastPhase};
