@@ -105,6 +105,8 @@ pub struct Piece {
 }
 
 pub struct Group {
+    /// For the tests' messages and lookups.
+    #[allow(dead_code)]
     pub name: &'static str,
     /// A decal lying on the floor (tape, stains, drain): not an obstacle.
     pub flat: bool,
