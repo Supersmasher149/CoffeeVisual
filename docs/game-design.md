@@ -391,7 +391,7 @@ Tasks 1, 2 and 6 can start in parallel; 4 and 5 can run in parallel once 3 lands
 (From the performance research.)
 
 - **Roast runs on a small budget.** The model is two equations, so the cost is the HUD, not the maths. Keep the graph redraw at 10 Hz.
-- **Fixed stations help.** The camera never goes behind a one-sided wall; the room view shows everything, so budget the frame for that worst case: 3,000 beans (default), the shadow cascade budget, and the draw calls of the roaster (about 100 meshes) and room (about 35 prop draws).
+- **Fixed stations help.** The camera never goes behind a one-sided wall; the room view shows everything, so budget the frame for that worst case: 3,000 beans (default), the shadow cascade budget, and the draw calls of the roaster (many small meshes, see performance item 3) and the room (about 35 prop draws).
 - **Items to do first** (performance research, ranked): opt-level 3 for our crate in dev, trimming shadow cascades to 3, and moving physics off the render path. The last one matters most here: the roast now needs a **steady** frame, and the 1%-low (75 fps at 3,000 beans) is what players feel as stutter while steering.
 - **Beans are hidden during the Roast phase**, so the drum is cheap while the player is busiest; the heaviest frames are drop and cool, when the player is watching, not steering.
 - **Bench and cupping add few draws**: bags share one mesh; the cups and spoons are baked into the extras mesh. Do not add per-bag entities beyond the shared mesh.
