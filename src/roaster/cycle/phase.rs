@@ -905,4 +905,42 @@ mod tests {
         }
         assert!((real - 420.0 / 48.0).abs() < 0.05, "{real}");
     }
+
+    /// `cargo test print_curves -- --ignored --nocapture`: CSV of the old scripted curve,
+    /// an auto roast through the cycle, and a steered roast (proof rows).
+    #[test]
+    #[ignore]
+    fn print_curves() {
+        let mut auto = roast_at(12.0, true, 0.0, 50.0);
+        while auto.phase == RoastPhase::Roast {
+            auto.step(0.2);
+        }
+        // Steered: gas 75 to 200 s, then 55; air up to 80 at 330 s; drop at 480 s.
+        let mut s = roast_at(12.0, false, 75.0, 50.0);
+        while s.phase == RoastPhase::Roast {
+            let t = s.heat.elapsed();
+            s.gas = if t < 200.0 { 75.0 } else { 55.0 };
+            s.air = if t < 330.0 { 50.0 } else { 80.0 };
+            if t >= 480.0 {
+                s.press_enter();
+                break;
+            }
+            s.step(0.2);
+        }
+        println!("CSV t,old,auto_bt,auto_et,auto_ror,st_bt,st_et,st_ror");
+        for t in 0..540usize {
+            let a = auto.heat.curve()[t];
+            let st = s.heat.curve().get(t).copied();
+            println!(
+                "CSV {t},{:.1},{:.1},{:.1},{:.1},{},{},{}",
+                scripted(t as f32),
+                a.bt,
+                a.et,
+                a.ror,
+                st.map_or("".into(), |x| format!("{:.1}", x.bt)),
+                st.map_or("".into(), |x| format!("{:.1}", x.et)),
+                st.map_or("".into(), |x| format!("{:.1}", x.ror)),
+            );
+        }
+    }
 }
