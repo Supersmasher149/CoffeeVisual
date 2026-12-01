@@ -97,7 +97,7 @@ pub(crate) fn from_pixels(n: usize, srgb: bool, mut level: Vec<u8>) -> Image {
         } else {
             TextureFormat::Rgba8Unorm
         },
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = mips;
     image.data = Some(data);

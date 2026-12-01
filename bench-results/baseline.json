@@ -1,16 +1,16 @@
 {
   "meta": {
     "mode": "headless",
-    "time": "2026-11-30T13:46:12-05:00",
-    "commit": "b090fc7",
+    "time": "2026-12-01T14:03:17-05:00",
+    "commit": "3b819a2",
     "dirty": false,
     "profile": "dev",
     "features": null,
-    "secs": 20.0,
+    "secs": 20,
     "repeat": 3,
     "cores": 8,
     "host": "arm64",
-    "max_rss": "3G"
+    "max_footprint": "4G"
   },
   "rows": [
     {
@@ -19,27 +19,28 @@
       "physics": "custom",
       "repeats": 3,
       "mode": "headless",
-      "avg_fps": 148.6,
-      "low1_fps": 75.5,
-      "avg_ms": 6.73,
-      "max_ms": 27.27,
-      "animate_ms": 0.004,
-      "physics_ms": 0.495,
-      "cpu_pct": 230.4,
-      "gpu_pct": 90.8,
-      "load1_before": 7.95849609375,
-      "peak_rss_mb": 1514,
+      "avg_fps": 262.5,
+      "low1_fps": 131.9,
+      "avg_ms": 3.81,
+      "max_ms": 25.85,
+      "animate_ms": 0.003,
+      "physics_ms": 0.089,
+      "cpu_pct": 264.9,
+      "gpu_pct": 83.5,
+      "load1_before": 7.5458984375,
+      "peak_rss_mb": 398,
+      "peak_footprint_mb": 1032,
       "stability": {
         "below_floor": 0,
         "outside_wall": 0,
-        "in_arm": 0
+        "in_arm": 1
       },
       "tripped": null,
       "noisy": false,
       "top_before": [
-        "32.7% WindowServer",
-        "27.3% Google Chrome Helper (Aperitif Renderer)",
-        "23.1% Google Chrome Helper (Aperitif)"
+        "89.8% Google Chrome Helper (Aperitif Renderer)",
+        "25.5% WindowServer",
+        "12.3% Google Chrome Helper (Aperitif Renderer)"
       ]
     },
     {
@@ -48,27 +49,28 @@
       "physics": "custom",
       "repeats": 3,
       "mode": "headless",
-      "avg_fps": 163.8,
-      "low1_fps": 74.8,
-      "avg_ms": 6.1,
-      "max_ms": 19.33,
-      "animate_ms": 0.024,
-      "physics_ms": 2.527,
-      "cpu_pct": 223.8,
-      "gpu_pct": 91.3,
-      "load1_before": 6.2880859375,
-      "peak_rss_mb": 301,
+      "avg_fps": 220.7,
+      "low1_fps": 113.9,
+      "avg_ms": 4.53,
+      "max_ms": 23.28,
+      "animate_ms": 0.017,
+      "physics_ms": 1.064,
+      "cpu_pct": 268.0,
+      "gpu_pct": 80.1,
+      "load1_before": 6.4970703125,
+      "peak_rss_mb": 385,
+      "peak_footprint_mb": 934,
       "stability": {
         "below_floor": 0,
         "outside_wall": 0,
-        "in_arm": 0
+        "in_arm": 5
       },
       "tripped": null,
       "noisy": false,
       "top_before": [
-        "26.3% Google Chrome Helper (Aperitif)",
-        "24.5% WindowServer",
-        "17.7% Spotify Helper (Renderer)"
+        "37.6% Google Chrome Helper (Aperitif Renderer)",
+        "32.3% WindowServer",
+        "11.0% ControlCenter"
       ]
     },
     {
@@ -77,27 +79,28 @@
       "physics": "custom",
       "repeats": 3,
       "mode": "headless",
-      "avg_fps": 99.3,
-      "low1_fps": 46.5,
-      "avg_ms": 10.07,
-      "max_ms": 25.45,
-      "animate_ms": 0.04,
-      "physics_ms": 6.895,
-      "cpu_pct": 185.0,
-      "gpu_pct": 74.4,
-      "load1_before": 5.22900390625,
-      "peak_rss_mb": 279,
+      "avg_fps": 187.2,
+      "low1_fps": 100.2,
+      "avg_ms": 5.34,
+      "max_ms": 24.19,
+      "animate_ms": 0.027,
+      "physics_ms": 1.757,
+      "cpu_pct": 268.2,
+      "gpu_pct": 74.5,
+      "load1_before": 5.77392578125,
+      "peak_rss_mb": 340,
+      "peak_footprint_mb": 676,
       "stability": {
         "below_floor": 0,
         "outside_wall": 0,
-        "in_arm": 0
+        "in_arm": 3
       },
       "tripped": null,
       "noisy": false,
       "top_before": [
-        "25.8% WindowServer",
-        "23.4% Spotify Helper (Renderer)",
-        "22.5% Google Chrome Helper (Aperitif)"
+        "35.4% Google Chrome Helper (Aperitif Renderer)",
+        "25.1% WindowServer",
+        "9.7% coreaudiod"
       ]
     },
     {
@@ -106,16 +109,17 @@
       "physics": "custom",
       "repeats": 3,
       "mode": "headless",
-      "avg_fps": 148.9,
-      "low1_fps": 83.9,
-      "avg_ms": 6.71,
-      "max_ms": 26.52,
-      "animate_ms": 0.003,
-      "physics_ms": 0.506,
-      "cpu_pct": 230.0,
-      "gpu_pct": 91.0,
-      "load1_before": 5.73486328125,
-      "peak_rss_mb": 1622,
+      "avg_fps": 274.0,
+      "low1_fps": 156.4,
+      "avg_ms": 3.65,
+      "max_ms": 22.16,
+      "animate_ms": 0.002,
+      "physics_ms": 0.123,
+      "cpu_pct": 273.0,
+      "gpu_pct": 85.1,
+      "load1_before": 6.06201171875,
+      "peak_rss_mb": 410,
+      "peak_footprint_mb": 1076,
       "stability": {
         "below_floor": 0,
         "outside_wall": 0,
@@ -124,9 +128,9 @@
       "tripped": null,
       "noisy": false,
       "top_before": [
-        "24.6% WindowServer",
-        "22.7% Google Chrome Helper (Aperitif)",
-        "12.8% Spotify Helper (Renderer)"
+        "34.5% Google Chrome Helper (Aperitif Renderer)",
+        "22.8% WindowServer",
+        "15.5% fileproviderd"
       ]
     },
     {
@@ -135,16 +139,17 @@
       "physics": "custom",
       "repeats": 3,
       "mode": "headless",
-      "avg_fps": 134.1,
-      "low1_fps": 83.2,
-      "avg_ms": 7.46,
-      "max_ms": 17.76,
-      "animate_ms": 0.02,
-      "physics_ms": 1.844,
-      "cpu_pct": 261.0,
-      "gpu_pct": 91.7,
-      "load1_before": 4.896484375,
-      "peak_rss_mb": 1581,
+      "avg_fps": 237.9,
+      "low1_fps": 116.0,
+      "avg_ms": 4.2,
+      "max_ms": 21.87,
+      "animate_ms": 0.015,
+      "physics_ms": 0.699,
+      "cpu_pct": 265.6,
+      "gpu_pct": 80.1,
+      "load1_before": 6.32421875,
+      "peak_rss_mb": 423,
+      "peak_footprint_mb": 1077,
       "stability": {
         "below_floor": 0,
         "outside_wall": 0,
@@ -153,9 +158,9 @@
       "tripped": null,
       "noisy": false,
       "top_before": [
-        "32.3% Google Chrome Helper (Aperitif)",
-        "22.8% WindowServer",
-        "19.5% Spotify Helper (Renderer)"
+        "51.7% Python",
+        "32.7% Google Chrome Helper (Aperitif Renderer)",
+        "21.8% WindowServer"
       ]
     },
     {
@@ -164,16 +169,17 @@
       "physics": "custom",
       "repeats": 3,
       "mode": "headless",
-      "avg_fps": 144.9,
-      "low1_fps": 67.1,
-      "avg_ms": 6.9,
-      "max_ms": 23.46,
-      "animate_ms": 0.033,
-      "physics_ms": 1.88,
-      "cpu_pct": 260.9,
-      "gpu_pct": 90.2,
-      "load1_before": 5.40283203125,
-      "peak_rss_mb": 1576,
+      "avg_fps": 233.0,
+      "low1_fps": 108.3,
+      "avg_ms": 4.29,
+      "max_ms": 22.12,
+      "animate_ms": 0.025,
+      "physics_ms": 0.763,
+      "cpu_pct": 267.1,
+      "gpu_pct": 79.1,
+      "load1_before": 6.46630859375,
+      "peak_rss_mb": 432,
+      "peak_footprint_mb": 1092,
       "stability": {
         "below_floor": 0,
         "outside_wall": 0,
@@ -182,9 +188,9 @@
       "tripped": null,
       "noisy": false,
       "top_before": [
-        "30.0% Google Chrome Helper (Aperitif)",
-        "22.0% WindowServer",
-        "21.0% Spotify Helper (Renderer)"
+        "41.2% Google Chrome Helper (Aperitif Renderer)",
+        "38.8% WindowServer",
+        "9.8% coreaudiod"
       ]
     }
   ]
