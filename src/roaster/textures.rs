@@ -6,7 +6,7 @@ use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-fn hash(x: i32, y: i32, seed: u32) -> f32 {
+pub(crate) fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1)
         ^ (y as u32).wrapping_mul(0x85EB_CA77)
         ^ seed.wrapping_mul(0xC2B2_AE3D);
@@ -19,7 +19,7 @@ fn hash(x: i32, y: i32, seed: u32) -> f32 {
 }
 
 /// Tileable value noise: `period` lattice cells across the unit square.
-fn value_noise(u: f32, v: f32, period: i32, seed: u32) -> f32 {
+pub(crate) fn value_noise(u: f32, v: f32, period: i32, seed: u32) -> f32 {
     let (x, y) = (u * period as f32, v * period as f32);
     let (xi, yi) = (x.floor() as i32, y.floor() as i32);
     let (fx, fy) = (x - xi as f32, y - yi as f32);
@@ -37,7 +37,7 @@ fn value_noise(u: f32, v: f32, period: i32, seed: u32) -> f32 {
 }
 
 /// Fractal noise over a few octaves, 0..1.
-fn fbm(u: f32, v: f32, base: i32, octaves: u32, seed: u32) -> f32 {
+pub(crate) fn fbm(u: f32, v: f32, base: i32, octaves: u32, seed: u32) -> f32 {
     let (mut sum, mut amp, mut norm, mut p) = (0.0, 1.0, 0.0, base);
     for o in 0..octaves {
         sum += amp * value_noise(u, v, p, seed + o);
@@ -63,7 +63,7 @@ fn build(n: usize, srgb: bool, f: impl Fn(f32, f32) -> [f32; 4]) -> Image {
 
 /// An `n` x `n` RGBA8 image from finished top-level pixels: adds the mip chain and
 /// repeat addressing.
-fn from_pixels(n: usize, srgb: bool, mut level: Vec<u8>) -> Image {
+pub(crate) fn from_pixels(n: usize, srgb: bool, mut level: Vec<u8>) -> Image {
     let mut data = level.clone();
     let (mut size, mut mips) = (n, 1);
     while size > 1 {

@@ -322,6 +322,24 @@ fn setup_shots(mut commands: Commands) {
             ("front_close", 0.0, 0.15, 2.4, Vec3::new(0.0, 1.2, 0.4)),
             // The brick wall up close (only the room has one; off, it shows the floor).
             ("brick_close", 0.35, 0.05, 0.9, Vec3::new(-0.6, 1.3, -2.3)),
+            // The sacks on pallets (the room's props): a stack, the printed top
+            // face of a sack, the partly used stack with its leaning sack, a pallet.
+            ("sacks_close", 0.45, 0.22, 2.4, Vec3::new(-2.0, 0.4, -1.7)),
+            ("sack_print", 0.2, 0.95, 1.0, Vec3::new(-2.0, 0.6, -1.6)),
+            (
+                "leaning_close",
+                -0.25,
+                0.15,
+                2.0,
+                Vec3::new(-0.9, 0.4, -1.4),
+            ),
+            (
+                "pallet_close",
+                FRAC_PI_2,
+                0.1,
+                1.9,
+                Vec3::new(-2.1, 0.2, 0.0),
+            ),
         ],
         frame: 0,
     });
