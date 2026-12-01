@@ -1,7 +1,8 @@
 //! The roastery room around the machine: two exposed-brick walls in a corner (a
 //! cutaway diorama, drawn from the inside only), steel ceiling beams, the cyclone's
-//! galvanised exhaust duct, pendant lamps and a cool window light. All of it is
-//! procedural and static.
+//! galvanised exhaust duct, pendant lamps, a cool window light, and jute coffee sacks
+//! stacked on wooden pallets (`props.rs`, `pallet.rs`, `sack.rs`, `textures.rs`). All
+//! of it is procedural and static.
 //!
 //! `room.rs` holds the layout as plain data (unit-tested), `geom.rs` the mesh
 //! helpers, this file turns them into entities. Everything hangs under one
@@ -12,7 +13,11 @@
 //! is first switched on.
 
 mod geom;
+mod pallet;
+mod props;
 mod room;
+mod sack;
+mod textures;
 
 use crate::roaster::textures::{BRICK_TILE_H, BRICK_TILE_W, brick_maps};
 use bevy::light::{DirectionalLight, GeneratedEnvironmentMapLight, NotShadowCaster};
@@ -130,6 +135,9 @@ struct RoomAssets {
     enamel: Handle<StandardMaterial>,
     bulb: Handle<StandardMaterial>,
     pane: Handle<StandardMaterial>,
+    wood: Handle<StandardMaterial>,
+    /// One jute material per print variant.
+    sacks: Vec<Handle<StandardMaterial>>,
 }
 
 const WARM: Color = Color::srgb(1.0, 0.52, 0.2);
@@ -177,6 +185,23 @@ fn build_assets(
             emissive: LinearRgba::new(0.8, 1.05, 1.5, 1.0),
             ..pbr(Color::BLACK, 0.5, 0.0)
         }),
+        wood: materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(textures::pallet_wood(textures::WOOD_SIZE))),
+            reflectance: 0.25,
+            ..pbr(Color::WHITE, 0.82, 0.0)
+        }),
+        sacks: textures::PRINTS
+            .iter()
+            .enumerate()
+            .map(|(i, print)| {
+                let image = textures::burlap_sack(textures::SACK_SIZE, print, 100 + 17 * i as u32);
+                materials.add(StandardMaterial {
+                    base_color_texture: Some(images.add(image)),
+                    reflectance: 0.12,
+                    ..pbr(Color::WHITE, 0.97, 0.0)
+                })
+            })
+            .collect(),
     }
 }
 
@@ -557,6 +582,35 @@ fn part(
     }
 }
 
+/// Pallets and sacks: one shared pallet mesh, two sack meshes and one material per
+/// print, so everything batches. They cast shadows.
+fn spawn_props(commands: &mut Commands, meshes: &mut Assets<Mesh>, root: Entity, a: &RoomAssets) {
+    let props = props::layout();
+    let pallet = meshes.add(pallet::pallet_mesh());
+    let sack_meshes = [
+        meshes.add(sack::sack_mesh(&sack::PLUMP)),
+        meshes.add(sack::sack_mesh(&sack::SLUMPED)),
+    ];
+    for (i, p) in props.pallets.iter().enumerate() {
+        commands.spawn((
+            Name::new(format!("Pallet{i}")),
+            Mesh3d(pallet.clone()),
+            MeshMaterial3d(a.wood.clone()),
+            p.transform(),
+            ChildOf(root),
+        ));
+    }
+    for (i, s) in props.sacks.iter().enumerate() {
+        commands.spawn((
+            Name::new(format!("Sack{i}")),
+            Mesh3d(sack_meshes[s.shape].clone()),
+            MeshMaterial3d(a.sacks[s.print].clone()),
+            s.transform,
+            ChildOf(root),
+        ));
+    }
+}
+
 fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, a: &RoomAssets) {
     let root = commands
         .spawn((
@@ -758,6 +812,8 @@ fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, a: &RoomAssets
             ChildOf(root),
         ));
     }
+
+    spawn_props(commands, meshes, root, a);
 
     // The window: a cool wash from the left wall into the room.
     commands.spawn((

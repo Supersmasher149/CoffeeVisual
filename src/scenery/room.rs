@@ -129,7 +129,6 @@ pub fn duct_corners() -> Vec<Vec3> {
 
 /// Floor areas kept clear for jute sacks on pallets (about 1.2 x 1.0 m each):
 /// (min, max) corners in X, Z. Two along the back wall, two along the left wall.
-#[allow(dead_code)] // read by the pallet follow-up
 pub fn pallet_bays() -> Vec<(Vec2, Vec2)> {
     let b = |x0: f32, z0: f32, x1: f32, z1: f32| (Vec2::new(x0, z0), Vec2::new(x1, z1));
     vec![
@@ -141,29 +140,29 @@ pub fn pallet_bays() -> Vec<(Vec2, Vec2)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::roaster::parts::build_parts;
-
-    /// World-space (min, max) of the roaster (with the cyclone), from its parts.
-    fn machine_bounds() -> (Vec3, Vec3) {
-        let specs = build_parts();
-        let mut world: Vec<Mat4> = Vec::new();
-        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        for s in &specs {
-            let local = s.transform.to_matrix();
-            let m = s.parent.map_or(local, |p| world[p] * local);
-            world.push(m);
-            if let Some(mesh) = &s.mesh {
-                for p in crate::roaster::mesh::test_util::positions(mesh) {
-                    let w = m.transform_point3(p);
-                    lo = lo.min(w);
-                    hi = hi.max(w);
-                }
+/// World-space (min, max) of the roaster (with the cyclone), from its parts.
+pub(super) fn machine_bounds() -> (Vec3, Vec3) {
+    let specs = crate::roaster::parts::build_parts();
+    let mut world: Vec<Mat4> = Vec::new();
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for s in &specs {
+        let local = s.transform.to_matrix();
+        let m = s.parent.map_or(local, |p| world[p] * local);
+        world.push(m);
+        if let Some(mesh) = &s.mesh {
+            for p in crate::roaster::mesh::test_util::positions(mesh) {
+                let w = m.transform_point3(p);
+                lo = lo.min(w);
+                hi = hi.max(w);
             }
         }
-        (lo, hi)
     }
+    (lo, hi)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[test]
     fn walls_keep_a_gap_from_the_machine() {
