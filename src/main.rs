@@ -3,6 +3,8 @@ use bevy::prelude::*;
 mod bag;
 mod bean;
 mod fps;
+#[allow(dead_code)] // not wired in until the cycle uses it (game-design slice task 3)
+mod game;
 mod roaster;
 mod scenery;
 mod ui;
