@@ -10,6 +10,7 @@ mod bean_material;
 mod controls;
 mod cycle;
 mod demo;
+mod knobs;
 #[cfg(test)]
 pub use controls::PART_KEYS;
 pub use controls::{DIAL_KEYS, RoasterCommand, RoasterControls};

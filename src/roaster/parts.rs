@@ -150,6 +150,19 @@ pub(super) fn funnel_profile(
     p
 }
 
+/// World transform of the named part at rest.
+#[cfg(test)]
+pub fn world_of(name: &str) -> bevy::math::Affine3A {
+    let specs = build_parts();
+    let mut world: Vec<bevy::math::Affine3A> = Vec::new();
+    for s in &specs {
+        let local = s.transform.compute_affine();
+        world.push(s.parent.map_or(local, |p| world[p] * local));
+    }
+    let i = specs.iter().position(|s| s.name == name).expect("part");
+    world[i]
+}
+
 /// Build every part of the roaster and the cyclone.
 pub fn build_parts() -> Vec<Spec> {
     let mut b = Builder {
@@ -693,6 +706,133 @@ pub const PADDLE_R: f32 = 0.369;
 pub const PADDLE_HALF: Vec3 = Vec3::new(0.012, 0.025, 0.034);
 pub const PADDLE_YAW: f32 = -1.0;
 
+/// The console knobs' sweep (radians): 0% points down-left, 100% down-right,
+/// 270 degrees clockwise between them, 50% straight up.
+pub const KNOB_SWEEP: f32 = 1.5 * std::f32::consts::PI;
+/// Scale marks per knob: one every 10%, from 0 to 100.
+pub const KNOB_TICKS: usize = 11;
+/// The knob centres on the console face (face-local x and y).
+const KNOB_X: f32 = 0.047;
+const KNOB_Y: f32 = 0.022;
+/// Radius of a dial's backing plate.
+const DIAL_R: f32 = 0.037;
+
+/// The pointer's rotation about the face normal (counter-clockwise, 0 = up) for a
+/// value in percent. Out-of-range values stop at the ends.
+pub fn knob_angle(percent: f32) -> f32 {
+    (0.5 - percent.clamp(0.0, 100.0) / 100.0) * KNOB_SWEEP
+}
+
+/// The value in percent a pointer angle shows: the inverse of [`knob_angle`].
+#[cfg(test)]
+pub fn knob_value(angle: f32) -> f32 {
+    ((0.5 - angle / KNOB_SWEEP) * 100.0).clamp(0.0, 100.0)
+}
+
+/// 3 x 5 pixel glyphs for the dial lettering, top row first, 3 bits per row.
+fn glyph(c: char) -> [u8; 5] {
+    match c {
+        '0' => [7, 5, 5, 5, 7],
+        '1' => [2, 6, 2, 2, 7],
+        'A' => [2, 5, 7, 5, 5],
+        'G' => [7, 4, 5, 5, 7],
+        'I' => [7, 2, 2, 2, 7],
+        'R' => [6, 5, 6, 5, 5],
+        'S' => [7, 4, 7, 1, 7],
+        _ => [0; 5],
+    }
+}
+
+/// Raised lettering centred on the origin, in the XY plane facing +Z: one small
+/// block per lit pixel, merged into one mesh.
+fn lettering(text: &str, pixel: f32) -> Mesh {
+    let width = text.chars().count() as f32 * 4.0 - 1.0;
+    let mut out: Option<Mesh> = None;
+    for (n, c) in text.chars().enumerate() {
+        for (row, bits) in glyph(c).into_iter().enumerate() {
+            for col in 0..3 {
+                if bits & (4 >> col) == 0 {
+                    continue;
+                }
+                let x = (n as f32 * 4.0 + col as f32 + 0.5 - width / 2.0) * pixel;
+                let y = (2.0 - row as f32) * pixel;
+                let block = cuboid(pixel, pixel, 0.0015).translated_by(Vec3::new(x, y, 0.0));
+                match &mut out {
+                    Some(m) => m.merge(&block).expect("cuboids share attributes"),
+                    None => out = Some(block),
+                }
+            }
+        }
+    }
+    out.unwrap_or_else(|| cuboid(pixel, pixel, 0.0015))
+}
+
+/// One rotary dial on the console face: a static plate with scale marks and
+/// lettering (`{name}Dial`), and the knob that turns (`{name}Knob`, pointer up).
+/// The scale marks (`{name}Tick0` .. `{name}Tick10`) double as the lit indicator.
+fn dial(b: &mut Builder, face: usize, name: &str, label: &str, x: f32, pointer: Mat) {
+    let dial = b.node(&format!("{name}Dial"), face, at(x, KNOB_Y, 0.0));
+    b.part(
+        "DialPlate",
+        dial,
+        along_z(0.0, 0.0, 0.002),
+        cyl(DIAL_R, 0.004),
+        Mat::Dark,
+    );
+    for i in 0..KNOB_TICKS {
+        let turn = Quat::from_rotation_z(knob_angle(i as f32 * 10.0));
+        let long = i % 5 == 0;
+        let (len, wide) = if long {
+            (0.012, 0.0034)
+        } else {
+            (0.009, 0.0024)
+        };
+        b.part(
+            &format!("{name}Tick{i}"),
+            dial,
+            Transform::from_translation(turn * Vec3::new(0.0, 0.0245 + len / 2.0, 0.0050))
+                .with_rotation(turn),
+            cuboid(wide, len, 0.003),
+            Mat::Ink,
+        );
+    }
+    for (part, text, dx, dy) in [
+        ("DialZero", "0", -0.033, -0.045),
+        ("DialHundred", "100", 0.029, -0.045),
+        ("DialName", label, -0.006, -0.045),
+    ] {
+        b.part(
+            part,
+            dial,
+            at(dx, dy, 0.001),
+            lettering(text, 0.0019),
+            Mat::Ink,
+        );
+    }
+    let knob = b.node(&format!("{name}Knob"), dial, Transform::IDENTITY);
+    b.part(
+        "KnobSkirt",
+        knob,
+        along_z(0.0, 0.0, 0.009),
+        cyl(0.022, 0.010),
+        Mat::Steel,
+    );
+    b.part(
+        "KnobCap",
+        knob,
+        along_z(0.0, 0.0, 0.020),
+        cyl(0.017, 0.014),
+        Mat::Black,
+    );
+    b.part(
+        "KnobPointer",
+        knob,
+        at(0.0, 0.010, 0.028),
+        cuboid(0.0048, 0.020, 0.004),
+        pointer,
+    );
+}
+
 fn console(b: &mut Builder, root: usize) {
     let x = -0.433;
     let con = b.node("Console", root, at(x, 0.0, 0.0));
@@ -700,9 +840,9 @@ fn console(b: &mut Builder, root: usize) {
     let side = [
         Vec2::new(0.38, 0.80),
         Vec2::new(0.60, 0.80),
-        Vec2::new(0.60, 0.93),
-        Vec2::new(0.40, 1.10),
-        Vec2::new(0.38, 1.10),
+        Vec2::new(0.60, 0.95),
+        Vec2::new(0.40, 1.15),
+        Vec2::new(0.38, 1.15),
     ];
     b.part(
         "ConsoleBody",
@@ -712,28 +852,30 @@ fn console(b: &mut Builder, root: usize) {
         Mat::Black,
     );
     // Local frame on the sloped face: +Y up the slope, +Z out of the face.
-    let up = Vec2::new(-0.20, 0.17).normalize();
+    let up = Vec2::new(-0.20, 0.20).normalize();
     let face = b.node(
         "ConsoleFace",
         con,
-        at(0.0, 1.015, 0.50).with_rotation(Quat::from_rotation_x(up.x.atan2(up.y))),
+        at(0.0, 1.05, 0.50).with_rotation(Quat::from_rotation_x(up.x.atan2(up.y))),
     );
     b.part(
         "ScreenFrame",
         face,
-        at(0.0, 0.07, 0.002),
-        cuboid(0.17, 0.11, 0.004),
+        at(0.0, 0.098, 0.002),
+        cuboid(0.16, 0.060, 0.004),
         Mat::Label,
     );
     b.part(
         "Screen",
         face,
-        at(0.0, 0.07, 0.004),
-        cuboid(0.14, 0.085, 0.004),
+        at(0.0, 0.098, 0.004),
+        cuboid(0.135, 0.044, 0.004),
         Mat::Screen,
     );
+    dial(b, face, "Gas", "GAS", -KNOB_X, Mat::Yellow);
+    dial(b, face, "Air", "AIR", KNOB_X, Mat::Ink);
     for (i, bx) in [-0.07, -0.025, 0.02].into_iter().enumerate() {
-        let button = b.node(&format!("Button{}", i + 1), face, at(bx, -0.04, 0.0));
+        let button = b.node(&format!("Button{}", i + 1), face, at(bx, -0.064, 0.0));
         b.part(
             "ButtonBezel",
             button,
@@ -757,7 +899,7 @@ fn console(b: &mut Builder, root: usize) {
             Mat::Red,
         );
     }
-    let sel = b.node("Selector", face, at(0.075, -0.04, 0.0));
+    let sel = b.node("Selector", face, at(0.075, -0.064, 0.0));
     b.part(
         "SelectorRing",
         sel,
@@ -780,10 +922,10 @@ fn console(b: &mut Builder, root: usize) {
         Mat::Chrome,
     );
     for (sx, sy) in [
-        (-0.09, -0.115),
-        (0.09, -0.115),
-        (-0.09, 0.125),
-        (0.09, 0.125),
+        (-0.09, -0.125),
+        (0.09, -0.125),
+        (-0.09, 0.132),
+        (0.09, 0.132),
     ] {
         b.part(
             "ConsoleScrew",
@@ -1018,4 +1160,103 @@ fn cyclone(b: &mut Builder, root: usize) {
         cyl(0.056, 0.02),
         Mat::Steel,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::roaster::mesh::test_util::positions;
+
+    #[test]
+    fn knob_angles_map_both_ways() {
+        assert_eq!(knob_angle(50.0), 0.0);
+        assert!((knob_angle(0.0) - 0.75 * std::f32::consts::PI).abs() < 1e-6);
+        assert_eq!(knob_angle(100.0), -knob_angle(0.0));
+        for i in 0..=100 {
+            let v = i as f32;
+            assert!((knob_value(knob_angle(v)) - v).abs() < 1e-3, "{v}");
+        }
+        // Clockwise as the value rises.
+        assert!(knob_angle(60.0) < knob_angle(40.0));
+    }
+
+    #[test]
+    fn knob_values_and_angles_clamp() {
+        assert_eq!(knob_angle(-20.0), knob_angle(0.0));
+        assert_eq!(knob_angle(250.0), knob_angle(100.0));
+        assert_eq!(knob_value(10.0), 0.0);
+        assert_eq!(knob_value(-10.0), 100.0);
+    }
+
+    /// Face-local (min, max) in x and y of the meshes under (and at) `name`.
+    fn on_face(specs: &[Spec], i: usize) -> (Vec2, Vec2) {
+        let face = specs.iter().position(|s| s.name == "ConsoleFace").unwrap();
+        let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN);
+        for (j, s) in specs.iter().enumerate() {
+            let Some(mesh) = &s.mesh else { continue };
+            let mut m = Mat4::IDENTITY;
+            let (mut k, mut inside) = (j, false);
+            while k != face {
+                inside |= k == i;
+                m = specs[k].transform.to_matrix() * m;
+                match specs[k].parent {
+                    Some(p) => k = p,
+                    None => break,
+                }
+            }
+            if k == face && inside {
+                for p in positions(mesh) {
+                    let q = m.transform_point3(p).truncate();
+                    lo = lo.min(q);
+                    hi = hi.max(q);
+                }
+            }
+        }
+        (lo, hi)
+    }
+
+    #[test]
+    fn dials_fit_on_the_face_without_overlapping_anything() {
+        let specs = build_parts();
+        let face = specs.iter().position(|s| s.name == "ConsoleFace").unwrap();
+        let on: Vec<usize> = (0..specs.len())
+            .filter(|&i| specs[i].parent == Some(face))
+            .collect();
+        for &d in on.iter().filter(|&&i| specs[i].name.ends_with("Dial")) {
+            let (lo, hi) = on_face(&specs, d);
+            let name = &specs[d].name;
+            assert!(lo.x > -0.10 && hi.x < 0.10, "{name} off the face {lo} {hi}");
+            assert!(lo.y > -0.14 && hi.y < 0.14, "{name} off the face {lo} {hi}");
+            for &o in on.iter().filter(|&&o| o != d) {
+                // The screen's two layers overlap each other, not the dials.
+                let (a, b) = on_face(&specs, o);
+                assert!(
+                    !(lo.cmplt(b).all() && a.cmplt(hi).all()),
+                    "{name} overlaps {} ({a} .. {b} and {lo} .. {hi})",
+                    specs[o].name
+                );
+            }
+        }
+        assert_eq!(
+            on.iter()
+                .filter(|&&i| specs[i].name.ends_with("Dial"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn each_dial_has_a_knob_and_eleven_marks() {
+        let specs = build_parts();
+        for name in ["Gas", "Air"] {
+            for part in ["Dial", "Knob"] {
+                assert!(specs.iter().any(|s| s.name == format!("{name}{part}")));
+            }
+            let ticks = specs
+                .iter()
+                .filter(|s| s.name.starts_with(&format!("{name}Tick")))
+                .count();
+            assert_eq!(ticks, KNOB_TICKS);
+        }
+    }
 }

@@ -250,6 +250,7 @@ fn orbit_input(
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     ui: Res<crate::ui::UiPointer>,
+    knob: Option<Res<super::knobs::KnobPointer>>,
     rig: Res<station::CameraRig>,
     mut requests: MessageReader<CameraView>,
     mut cams: Query<&mut OrbitCamera>,
@@ -266,10 +267,12 @@ fn orbit_input(
     if locked {
         return;
     }
+    // Nor does turning or scrolling a console knob.
+    let (on_knob, held) = knob.map_or((false, false), |k| (k.busy(), k.held.is_some()));
     for mut c in &mut cams {
         // A drag that started on a panel or button must not orbit, nor must
         // scrolling over one zoom.
-        if buttons.pressed(MouseButton::Left) && !ui.press_on_ui {
+        if buttons.pressed(MouseButton::Left) && !ui.press_on_ui && !held {
             c.target_yaw -= motion.delta.x * 0.006;
             c.target_pitch = (c.target_pitch + motion.delta.y * 0.006).clamp(-0.1, 1.45);
             // Dragging should feel immediate.
@@ -280,7 +283,7 @@ fn orbit_input(
             MouseScrollUnit::Line => scroll.delta.y,
             MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
         };
-        if lines != 0.0 && !ui.over_ui {
+        if lines != 0.0 && !ui.over_ui && !on_knob {
             c.target_radius = (c.target_radius * (1.0 - lines * 0.08)).clamp(MIN_RADIUS, 16.0);
         }
         for &view in &views {
@@ -352,6 +355,14 @@ fn setup_shots(mut commands: Commands) {
             ("bean_close", 0.3, 0.3, 0.6, Vec3::new(-1.12, 0.1, 1.04)),
             ("bean_zoom", 0.0, 0.35, 0.12, crate::bean::BEAN_POSITION),
             ("front_close", 0.0, 0.15, 2.4, Vec3::new(0.0, 1.2, 0.4)),
+            // The console knobs, face on.
+            (
+                "knobs_close",
+                -0.05,
+                0.6,
+                0.55,
+                Vec3::new(-0.433, 1.06, 0.5),
+            ),
             // The brick wall up close (only the room has one; off, it shows the floor).
             ("brick_close", 0.35, 0.05, 0.9, Vec3::new(-0.6, 1.3, -2.3)),
             // The sacks on pallets (the room's props): a stack, the printed top
@@ -433,6 +444,46 @@ fn run_shots(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_or_scrolling_a_knob_leaves_the_camera_alone() {
+        use crate::roaster::knobs::{Dial, KnobPointer};
+        let mut app = App::new();
+        let mut buttons = ButtonInput::<MouseButton>::default();
+        buttons.press(MouseButton::Left);
+        app.insert_resource(buttons)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .insert_resource(AccumulatedMouseMotion {
+                delta: Vec2::new(50.0, 30.0),
+            })
+            .insert_resource(AccumulatedMouseScroll {
+                unit: MouseScrollUnit::Line,
+                delta: Vec2::new(0.0, 2.0),
+            })
+            .init_resource::<crate::ui::UiPointer>()
+            .insert_resource(station::CameraRig::new(false))
+            .insert_resource(KnobPointer {
+                over: Some(Dial::Gas),
+                held: Some(Dial::Gas),
+            })
+            .add_message::<CameraView>()
+            .add_systems(Update, orbit_input);
+        let cam = app
+            .world_mut()
+            .spawn(OrbitCamera::new(Vec3::ZERO, 0.5, 0.2, 3.0))
+            .id();
+        let view = |app: &App| {
+            let c = app.world().entity(cam).get::<OrbitCamera>().unwrap();
+            (c.target_yaw, c.target_pitch, c.target_radius)
+        };
+        app.update();
+        assert_eq!(view(&app), (0.5, 0.2, 3.0));
+        // The same mouse away from a knob does orbit and zoom.
+        *app.world_mut().resource_mut::<KnobPointer>() = KnobPointer::default();
+        app.update();
+        let (yaw, pitch, radius) = view(&app);
+        assert!(yaw != 0.5 && pitch != 0.2 && radius != 3.0);
+    }
 
     #[test]
     fn size_parsing() {

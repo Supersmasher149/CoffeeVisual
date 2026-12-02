@@ -5,6 +5,8 @@
 //! The roast-cycle simulation should *send* [`RoasterCommand`]s and *read*
 //! [`RoasterControls`]; it should never move the parts itself.
 
+use super::knobs::{self, Dial, KnobTick};
+use super::parts::{KNOB_TICKS, knob_angle};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::picking::mesh_picking::MeshPickingPlugin;
 use bevy::prelude::*;
@@ -20,7 +22,7 @@ use std::collections::HashMap;
 /// - `drum_running` / `agitator_running`: the drum / cooling-pan stirrer motors are on.
 ///
 /// - `gas` / `air`: burner output and drum airflow, 0 to 100 percent. They steer the
-///   heat model (`game::ThermalModel`); nothing moves on the machine for them yet.
+///   heat model (`game::ThermalModel`) and turn the two console knobs (`knobs.rs`).
 ///
 /// Default (and after [`RoasterCommand::Reset`]): motors on, gates closed,
 /// trier in, burner off, airflow at half.
@@ -138,7 +140,7 @@ pub fn smooth_damp(x: f32, v: f32, target: f32, omega: f32, dt: f32) -> (f32, f3
 
 /// What a joint does as its progress goes 0 (closed/in) to 1 (open/out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// Gate slides out sideways along +X.
     HopperGate,
     /// Door swings outward and down about its top hinge.
@@ -147,11 +149,14 @@ enum Kind {
     Trier,
     /// Rotary selector turns when the hopper gate opens.
     Selector,
+    /// A console knob: its progress is the gas or airflow as a fraction.
+    Knob(Dial),
 }
 
 impl Kind {
     fn target(self, c: &RoasterControls) -> f32 {
         let on = match self {
+            Kind::Knob(d) => return d.value(c) / 100.0,
             Kind::HopperGate | Kind::Selector => c.hopper_gate_open,
             Kind::DischargeGate => c.discharge_gate_open,
             Kind::Trier => c.trier_out,
@@ -166,6 +171,9 @@ impl Kind {
             Kind::DischargeGate => t.rotation = rest.rotation * Quat::from_rotation_x(-1.3 * p),
             Kind::Trier => t.translation.z += 0.12 * p,
             Kind::Selector => t.rotation = rest.rotation * Quat::from_rotation_z(-0.9 * p),
+            Kind::Knob(_) => {
+                t.rotation = rest.rotation * Quat::from_rotation_z(knob_angle(p * 100.0))
+            }
         }
         t
     }
@@ -177,10 +185,16 @@ struct Rest(Transform);
 
 /// Eased progress of a joint.
 #[derive(Component)]
-struct Joint {
+pub(super) struct Joint {
     kind: Kind,
-    value: f32,
+    pub(super) value: f32,
     vel: f32,
+}
+
+impl Joint {
+    pub(super) fn kind(&self) -> Kind {
+        self.kind
+    }
 }
 
 /// Current angular speed of a spinning part.
@@ -225,13 +239,16 @@ impl Plugin for ControlsPlugin {
             .init_resource::<DragGuard>()
             .add_message::<RoasterCommand>()
             .add_systems(PostStartup, setup_controls)
+            .add_plugins(knobs::KnobsPlugin)
             .add_systems(
                 Update,
                 (
                     track_drag,
                     keyboard,
+                    knobs::knob_input,
                     apply_commands,
                     (drive_joints, drive_rotors, light_lamps, animate_press),
+                    knobs::light_ticks,
                 )
                     .chain(),
             );
@@ -445,6 +462,11 @@ fn highlight(
 }
 
 fn hoverable(commands: &mut Commands, e: Entity) {
+    hoverable_as(commands, e, e);
+}
+
+/// Hovering anything under `e` highlights the meshes under `lit`.
+fn hoverable_as(commands: &mut Commands, e: Entity, lit: Entity) {
     commands
         .entity(e)
         .observe(
@@ -455,7 +477,7 @@ fn hoverable(commands: &mut Commands, e: Entity) {
                   mut assets: ResMut<Assets<StandardMaterial>>,
                   mut commands: Commands| {
                 highlight(
-                    e,
+                    lit,
                     true,
                     &children,
                     &mut mats,
@@ -473,7 +495,7 @@ fn hoverable(commands: &mut Commands, e: Entity) {
                   mut assets: ResMut<Assets<StandardMaterial>>,
                   mut commands: Commands| {
                 highlight(
-                    e,
+                    lit,
                     false,
                     &children,
                     &mut mats,
@@ -507,11 +529,13 @@ fn setup_controls(
     parts: Query<(Entity, &Name, &Transform)>,
     children: Query<&Children>,
     cap_materials: Query<&MeshMaterial3d<StandardMaterial>>,
+    controls: Res<RoasterControls>,
     mut assets: ResMut<Assets<StandardMaterial>>,
 ) {
     use RoasterCommand::*;
     let by_name: HashMap<&str, Entity> = parts.iter().map(|(e, n, _)| (n.as_str(), e)).collect();
     let estop = by_name.get("EStopButton").copied();
+    let mut lamps = knobs::TickLamps::default();
     for (e, name, tf) in &parts {
         let joint = |kind| Joint {
             kind,
@@ -553,6 +577,54 @@ fn setup_controls(
                 if name.as_str() == "EStopButton" {
                     commands.entity(e).insert(Rest(*tf));
                 }
+            }
+            "GasKnob" | "AirKnob" => {
+                let d = if name.as_str() == "GasKnob" {
+                    Dial::Gas
+                } else {
+                    Dial::Air
+                };
+                let kind = Kind::Knob(d);
+                let value = kind.target(&controls);
+                // Start on the commanded value: a joint at rest is not written.
+                commands.entity(e).insert((
+                    Rest(*tf),
+                    Joint {
+                        kind,
+                        value,
+                        vel: 0.0,
+                    },
+                    kind.pose(tf, value),
+                ));
+            }
+            "GasDial" | "AirDial" => {
+                let (d, knob) = if name.as_str() == "GasDial" {
+                    (Dial::Gas, "GasKnob")
+                } else {
+                    (Dial::Air, "AirKnob")
+                };
+                commands.entity(e).insert(knobs::KnobDial(d));
+                if let Some(&knob) = by_name.get(knob) {
+                    hoverable_as(&mut commands, e, knob);
+                }
+            }
+            n if n.starts_with("GasTick") || n.starts_with("AirTick") => {
+                let d = if n.starts_with("Gas") {
+                    Dial::Gas
+                } else {
+                    Dial::Air
+                };
+                let step = 100.0 / (KNOB_TICKS - 1) as f32;
+                let Some((i, material)) =
+                    n[7..].parse::<usize>().ok().zip(cap_materials.get(e).ok())
+                else {
+                    continue;
+                };
+                commands.entity(e).insert(KnobTick {
+                    dial: d,
+                    at: i as f32 * step,
+                });
+                lamps.add(d, &material.0, &mut assets);
             }
             "Drum" => {
                 commands.entity(e).insert((
@@ -603,6 +675,7 @@ fn setup_controls(
             _ => {}
         }
     }
+    commands.insert_resource(lamps);
 }
 
 #[cfg(test)]

@@ -6,13 +6,15 @@
 //! drawing does not. The full-GPU variant is `#[ignore]`d. Run it locally with
 //! `cargo test smoke_with_gpu -- --ignored` (it renders into the off-screen image).
 
-use super::controls::{Agitator, ConsoleButton, Drum, HopperGate};
+use super::controls::{Agitator, ConsoleButton, Drum, HopperGate, RoasterControls};
 use super::cycle::{Bean, CycleAction, RoastCycle};
 use super::demo::{HeadlessTarget, OrbitCamera};
+use super::knobs::{Dial, KnobPointer, track_knobs};
 use super::settings::{Settings, SettingsRequest};
 use super::shared::RoastPhase;
 use crate::ui::{UiOverlay, UiSlots};
 use bevy::camera::RenderTarget;
+use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::settings::WgpuSettings;
@@ -199,6 +201,75 @@ fn full_roast_cycle() {
         .map(|(a, b)| a.distance(*b))
         .fold(0.0, f32::max);
     assert!(worst < 0.02, "a bean is {worst} m from its start");
+}
+
+/// The pointer angle of a console knob, as the value it shows.
+fn knob_reading(app: &mut App, name: &str) -> f32 {
+    let (_, tf) = app
+        .world_mut()
+        .query::<(&Name, &Transform)>()
+        .iter(app.world())
+        .find(|(n, _)| n.as_str() == name)
+        .expect("knob");
+    super::parts::knob_value(tf.rotation.to_euler(EulerRot::XYZ).2)
+}
+
+#[derive(Resource, Default)]
+struct DragGas(f32);
+
+/// Stands in for a mouse holding the gas knob and moving up by `DragGas` pixels.
+fn drag_gas(
+    drag: Res<DragGas>,
+    mut knob: ResMut<KnobPointer>,
+    mut motion: ResMut<AccumulatedMouseMotion>,
+) {
+    if drag.0 != 0.0 {
+        knob.held = Some(Dial::Gas);
+        motion.delta = Vec2::new(0.0, -drag.0);
+    }
+}
+
+/// The knobs start on the controls, follow Auto roast through a roast, and turning one
+/// by mouse switches Auto off as the arrow keys do.
+#[test]
+fn knobs_follow_auto_and_a_drag_takes_over() {
+    let mut app = app(false);
+    app.init_resource::<DragGas>()
+        .add_systems(PreUpdate, drag_gas.after(track_knobs));
+    run(&mut app, 40);
+    assert!(knob_reading(&mut app, "GasKnob") < 0.01);
+    assert!((knob_reading(&mut app, "AirKnob") - 50.0).abs() < 0.01);
+    for _ in 0..2000 {
+        if !app.world().resource::<super::settings::BeanSettling>().0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        app.update();
+    }
+    app.world_mut()
+        .resource_mut::<RoastCycle>()
+        .pin_roast(120.0);
+    run(&mut app, 30);
+    let gas = app.world().resource::<RoasterControls>().gas;
+    assert!(app.world().resource::<Settings>().auto_roast && gas > 10.0);
+    let shown = knob_reading(&mut app, "GasKnob");
+    assert!(
+        (shown - gas).abs() < 3.0,
+        "knob shows {shown}, gas is {gas}"
+    );
+    // A one pixel a frame drag is still steering.
+    app.world_mut().resource_mut::<DragGas>().0 = 1.0;
+    run(&mut app, 20);
+    app.world_mut().resource_mut::<DragGas>().0 = 0.0;
+    assert!(!app.world().resource::<Settings>().auto_roast);
+    let after = app.world().resource::<RoasterControls>().gas;
+    assert!((after - gas - 10.0).abs() < 4.0, "gas {gas} -> {after}");
+    run(&mut app, 20);
+    let shown = knob_reading(&mut app, "GasKnob");
+    assert!(
+        (shown - after).abs() < 0.1,
+        "knob shows {shown}, gas is {after}"
+    );
 }
 
 /// Everything above, plus real rendering into the off-screen image. Needs a GPU, so
