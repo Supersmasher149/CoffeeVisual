@@ -1,6 +1,6 @@
 //! The settings pop-up: a gear "Settings" button in the top-right slot (key `S`) that
 //! opens a compact panel with the bean count, bean physics, demo speed, the roastery
-//! scenery, the FPS counter and the help hint. `Esc` or a click outside closes it.
+//! scenery, the roast graph, the FPS counter and the help hint. `Esc` or a click outside closes it.
 //!
 //! The panel holds no rules of its own: bean, physics and speed changes are
 //! [`SettingsRequest`] messages that `roaster::settings` validates (Idle or Done only
@@ -9,6 +9,7 @@
 //! they show changed.
 
 use super::help::{HelpOpen, ShowHelpHint};
+use super::hud::RoastHud;
 use super::style::*;
 use super::{UiOverlay, UiPointer, UiSlots};
 use crate::fps::ShowFps;
@@ -44,6 +45,7 @@ pub enum Control {
     Auto,
     Scenery,
     ReduceMotion,
+    Graph,
     Fps,
     HelpHint,
 }
@@ -55,6 +57,7 @@ pub enum Action {
     /// Show (`true`) or hide the room.
     Scenery(bool),
     ToggleReduceMotion,
+    ToggleGraph,
     ToggleFps,
     ToggleHelpHint,
 }
@@ -81,6 +84,7 @@ impl Control {
             Self::Auto => Action::Request(Auto(!settings.auto_roast)),
             Self::Scenery => Action::Scenery(!scenery),
             Self::ReduceMotion => Action::ToggleReduceMotion,
+            Self::Graph => Action::ToggleGraph,
             Self::Fps => Action::ToggleFps,
             Self::HelpHint => Action::ToggleHelpHint,
         }
@@ -96,6 +100,8 @@ pub struct View {
     pub settling: bool,
     pub scenery: bool,
     pub reduce_motion: bool,
+    /// The roast graph is switched on.
+    pub graph: bool,
     pub fps: bool,
     pub hint: bool,
 }
@@ -115,7 +121,11 @@ impl View {
             Control::SpeedUp => s.can_change_speed() && can_step(&GAME_SPEEDS, s.speed, Step::Up),
             Control::Pause => s.can_change_speed(),
             Control::Auto => !s.locked,
-            Control::Scenery | Control::ReduceMotion | Control::Fps | Control::HelpHint => true,
+            Control::Scenery
+            | Control::ReduceMotion
+            | Control::Graph
+            | Control::Fps
+            | Control::HelpHint => true,
         }
     }
 
@@ -127,6 +137,7 @@ impl View {
             Control::Auto => self.settings.auto_roast,
             Control::Scenery => self.scenery,
             Control::ReduceMotion => self.reduce_motion,
+            Control::Graph => self.graph,
             Control::Fps => self.fps,
             Control::HelpHint => self.hint,
             _ => false,
@@ -202,6 +213,7 @@ enum Value {
     Physics,
     Scenery,
     ReduceMotion,
+    Graph,
     Fps,
     HelpHint,
     Note,
@@ -303,6 +315,10 @@ fn spawn_settings(
         ))
         .observe(|mut click: On<Pointer<Click>>| click.propagate(false))
         .id();
+    // Dense: it opens over the roast graph, which must not show through the rows.
+    commands
+        .entity(panel_id)
+        .insert(BackgroundColor(PANEL_BG.with_alpha(0.99)));
     commands.spawn((text(font, FONT_TITLE, TEXT, "Settings"), ChildOf(panel_id)));
 
     let row = |commands: &mut Commands, label: &str, key: Option<&str>| -> Entity {
@@ -426,6 +442,8 @@ fn spawn_settings(
         Value::ReduceMotion,
         "Off",
     );
+    let r = row(&mut commands, "Roast graph", Some("M"));
+    toggle(&mut commands, r, Control::Graph, Value::Graph, "On");
     let r = row(&mut commands, "FPS counter", Some("F3"));
     toggle(&mut commands, r, Control::Fps, Value::Fps, "On");
     let r = row(&mut commands, "Help hint", Some("H"));
@@ -536,6 +554,7 @@ fn click_controls(
     mut requests: MessageWriter<SettingsRequest>,
     mut room: MessageWriter<SceneryRequest>,
     mut reduce: ResMut<ReduceMotion>,
+    mut graph: ResMut<RoastHud>,
     mut fps: ResMut<ShowFps>,
     mut hint: ResMut<ShowHelpHint>,
 ) {
@@ -551,6 +570,7 @@ fn click_controls(
                 room.write(SceneryRequest(on));
             }
             Action::ToggleReduceMotion => reduce.0 = !reduce.0,
+            Action::ToggleGraph => graph.enabled = !graph.enabled,
             Action::ToggleFps => fps.0 = !fps.0,
             Action::ToggleHelpHint => hint.0 = !hint.0,
         }
@@ -566,6 +586,7 @@ fn refresh(
     settling: Res<BeanSettling>,
     scenery: Res<Scenery>,
     reduce: Res<ReduceMotion>,
+    graph: Res<RoastHud>,
     fps: Res<ShowFps>,
     hint: Res<ShowHelpHint>,
     mut last: Local<Option<View>>,
@@ -581,6 +602,7 @@ fn refresh(
         settling: settling.0,
         scenery: scenery.0,
         reduce_motion: reduce.0,
+        graph: graph.enabled,
         fps: fps.0,
         hint: hint.0,
     };
@@ -607,6 +629,7 @@ fn refresh(
             Value::Physics => view.physics_text().to_string(),
             Value::Scenery => on_off(view.scenery).to_string(),
             Value::ReduceMotion => on_off(view.reduce_motion).to_string(),
+            Value::Graph => on_off(view.graph).to_string(),
             Value::Fps => on_off(view.fps).to_string(),
             Value::HelpHint => on_off(view.hint).to_string(),
             Value::Note => {
@@ -656,9 +679,21 @@ mod tests {
             settling: false,
             scenery: true,
             reduce_motion: false,
+            graph: true,
             fps: true,
             hint: true,
         }
+    }
+
+    #[test]
+    fn the_roast_graph_row_toggles_any_time() {
+        let s = Settings::new(3_000, false);
+        let m = PhysicsMode::Custom;
+        assert_eq!(Control::Graph.action(&s, m, true), Action::ToggleGraph);
+        let mut v = view(RoastPhase::Roast);
+        assert!(v.enabled(Control::Graph) && v.lit(Control::Graph));
+        v.graph = false;
+        assert!(!v.lit(Control::Graph));
     }
 
     #[test]
@@ -844,6 +879,7 @@ mod tests {
             .init_resource::<ShowFps>()
             .init_resource::<ShowHelpHint>()
             .init_resource::<ReduceMotion>()
+            .init_resource::<RoastHud>()
             .insert_resource(Scenery(true))
             .add_systems(Update, refresh);
         let spawn = |app: &mut App, v: Value| {

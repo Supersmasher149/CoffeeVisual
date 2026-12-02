@@ -6,6 +6,7 @@
 //! - top centre: the progress strip ([`UiSlots::top_centre`])
 //! - under the progress strip: the station tabs (`stations.rs`)
 //! - top right: the gear Settings button and its pop-up (`S`, `settings.rs`)
+//! - right, under the progress strip: the roast HUD (`M`, `hud/`)
 //! - bottom centre: the control bar ([`UiSlots::bottom_centre`])
 //! - bottom right: the FPS counter (`F3`)
 //! - the game's Play button, placeholder panel and closed-station hint
@@ -34,6 +35,7 @@ mod game_panel;
 mod help;
 #[cfg(test)]
 pub use game_panel::GameButton;
+mod hud;
 mod progress;
 mod settings;
 mod stations;
@@ -86,6 +88,7 @@ impl Plugin for UiPlugin {
                 settings::SettingsPlugin,
                 stations::StationTabsPlugin,
                 game_panel::GamePanelPlugin,
+                hud::HudPlugin,
             ))
             .add_systems(Startup, spawn_root)
             .add_systems(PreUpdate, track_pointer.after(PickingSystems::Hover))
