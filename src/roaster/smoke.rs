@@ -25,7 +25,7 @@ use std::time::Duration;
 const FRAME: Duration = Duration::from_millis(100);
 
 /// The headless app of `main`. `gpu` false turns the renderer off.
-fn app(gpu: bool) -> App {
+pub(crate) fn app(gpu: bool) -> App {
     let mut plugins = crate::headless_plugins()
         .disable::<bevy::log::LogPlugin>()
         .disable::<bevy::audio::AudioPlugin>()

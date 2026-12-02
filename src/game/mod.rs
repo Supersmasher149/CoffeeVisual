@@ -1,6 +1,4 @@
-//! The roasting game's rules as plain data (no ECS, no Bevy systems). Slice task 1 of
-//! `docs/game-design.md` section 6.1: the thermal model;
-//! slice task 2: roast quality, defects, cup score and tasting notes. Not wired into the cycle yet.
+//! The roasting game. The rules are plain data (no ECS) except for `plugin.rs`.
 //!
 //! - `lot.rs`: [`Lot`], one lot of green coffee (origin, moisture, density, first-crack
 //!   temperature, score) and the slice's two lots.
@@ -8,17 +6,33 @@
 //! - `brief.rs`: [`Brief`] and the slice's one fixed brief.
 //! - `quality.rs`: `roast_quality` (components, defects, the 0.6 cap), `cup_score`, tasting
 //!   notes and the advice line.
+//! - `state.rs`: [`GameState`], the loop (choose lot, roast, weigh and bag, cup, result):
+//!   legal moves, station gating and what an abort does (slice task 7).
+//! - `plugin.rs`: [`GamePlugin`], which wires the state to the roast cycle and the cameras.
+//! - `tour.rs`: `COFFEEVISUAL_GAME_TOUR`, a headless walk of the loop with screenshots.
 
 pub mod brief;
 pub mod lot;
+mod plugin;
+#[allow(dead_code)] // some readings are for the station tasks
 pub mod quality;
+pub mod state;
+#[allow(dead_code)] // some readings are for the HUD and station tasks
 pub mod thermal;
+mod tour;
+#[cfg(test)]
+mod walk;
 
-#[allow(unused_imports)]
+#[allow(unused_imports)] // for the station tasks
 pub use brief::{Brief, SLICE_BRIEF};
-#[allow(unused_imports)] // re-exports for the later slice tasks
 pub use lot::{BRAZIL, COLOMBIA, Lot};
-#[allow(unused_imports)]
+pub use plugin::GamePlugin;
+#[allow(unused_imports)] // for the station tasks
 pub use quality::{CupResult, DefectKind, QualityReport, cup_score, cupping, roast_quality};
+#[allow(unused_imports)]
+pub use state::{
+    BAG_GRAMS, Bags, Batch, Effect, GameCommand, GameState, Notice, Refusal, RoastRecord,
+    RoastStep, Stage,
+};
 #[allow(unused_imports)]
 pub use thermal::{CurveSample, Recipe, ThermalModel};

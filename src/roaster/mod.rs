@@ -16,9 +16,11 @@ pub use controls::PART_KEYS;
 pub use controls::{DIAL_KEYS, RoasterCommand, RoasterControls};
 #[allow(unused_imports)] // for the later game state and HUD
 pub use cycle::{
-    CurrentLot, CycleAction, PAUSE_KEY, RoastCycle, RoastEnd, SPEED_KEYS, format_clock,
+    CurrentLot, CycleAction, CycleDrive, CycleGate, PAUSE_KEY, RoastCycle, RoastEnd, SPEED_KEYS,
+    format_clock,
 };
 pub use demo::{CameraView, headless};
+pub(crate) use demo::{HeadlessTarget, capture};
 #[cfg(test)]
 pub use settings::SPEED_STEPS;
 pub use settings::{
@@ -36,6 +38,8 @@ mod settings;
 mod shared;
 #[cfg(test)]
 mod smoke;
+#[cfg(test)]
+pub(crate) use smoke::app as smoke_app;
 mod station;
 pub(crate) mod textures;
 

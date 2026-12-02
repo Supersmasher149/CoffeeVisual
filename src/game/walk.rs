@@ -1,0 +1,263 @@
+//! Headless end-to-end walks of the loop in the real app (renderer off, as in the
+//! smoke tests): the placeholder buttons are pressed, the roast cycle runs at 48x, and
+//! the gates, cameras and hand-over data are checked on the way.
+
+use super::{BRAZIL, COLOMBIA, GameCommand, GameState, Notice, RoastStep, Stage};
+use crate::roaster::{
+    BeanSettling, CameraMode, CameraRig, CurrentLot, CycleAction, RoastCycle, RoastPhase,
+    RoasterCommand, SettingsRequest, Station, StationAccess, StationRequest, smoke_app,
+};
+use crate::ui::GameButton;
+use bevy::prelude::*;
+use bevy::ui::UiSystems;
+use std::time::Duration;
+
+fn run(app: &mut App, frames: usize) {
+    for _ in 0..frames {
+        app.update();
+    }
+}
+
+/// The button the next frame finds pressed.
+#[derive(Resource, Default)]
+struct ToPress(Option<Entity>);
+
+/// Stands in for the mouse: headless there is no cursor, so this runs after the UI's
+/// own focus system and presses the button.
+fn click(mut next: ResMut<ToPress>, mut buttons: Query<&mut Interaction>) {
+    if let Some(e) = next.0.take()
+        && let Ok(mut i) = buttons.get_mut(e)
+    {
+        *i = Interaction::Pressed;
+    }
+}
+
+/// The built app with a settled pile, at 48x.
+fn start() -> App {
+    let mut app = smoke_app(false);
+    app.init_resource::<ToPress>()
+        .add_systems(PreUpdate, click.after(UiSystems::Focus));
+    run(&mut app, 40);
+    for _ in 0..2000 {
+        if !app.world().resource::<BeanSettling>().0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        app.update();
+    }
+    assert!(!app.world().resource::<BeanSettling>().0);
+    app.world_mut().write_message(SettingsRequest::Speed(48.0));
+    run(&mut app, 2);
+    app
+}
+
+fn send<M: Message>(app: &mut App, message: M) {
+    app.world_mut().write_message(message);
+    run(app, 3);
+}
+
+/// Presses the on-screen button that sends `cmd`.
+fn press(app: &mut App, cmd: GameCommand) {
+    let found: Vec<Entity> = app
+        .world_mut()
+        .query::<(Entity, &GameButton)>()
+        .iter(app.world())
+        .filter(|(_, b)| b.0 == cmd)
+        .map(|(e, _)| e)
+        .collect();
+    assert_eq!(found.len(), 1, "one button for {cmd:?}");
+    app.world_mut().resource_mut::<ToPress>().0 = Some(found[0]);
+    run(app, 4);
+}
+
+fn game(app: &App) -> &GameState {
+    app.world().resource::<GameState>()
+}
+
+fn phase(app: &App) -> RoastPhase {
+    app.world().resource::<RoastCycle>().phase
+}
+
+fn camera(app: &App) -> CameraMode {
+    app.world().resource::<CameraRig>().shown()
+}
+
+fn at(s: Station) -> CameraMode {
+    CameraMode::Station(s)
+}
+
+fn open(app: &App) -> Vec<Station> {
+    let access = app.world().resource::<StationAccess>();
+    Station::ALL
+        .into_iter()
+        .filter(|s| access.allows(at(*s)))
+        .collect()
+}
+
+fn until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    for _ in 0..2000 {
+        if done(app) {
+            return;
+        }
+        app.update();
+    }
+    panic!("never reached {what}");
+}
+
+/// From a loaded batch to the Bench, checking the gates on the way.
+fn roast_to_bench(app: &mut App) {
+    use Station::*;
+    assert_eq!(open(app), [Buy, Roast, Room]);
+    send(app, CycleAction::Next);
+    until(app, "the roast", |a| phase(a) == RoastPhase::Roast);
+    assert_eq!(open(app), [Roast, Room]);
+    until(app, "the drop", |a| game(a).step() == RoastStep::Cooling);
+    assert_eq!(open(app), [Room]);
+    send(app, StationRequest(at(Bench)));
+    assert_ne!(camera(app), at(Bench), "Bench is closed while cooling");
+    until(app, "the bench", |a| game(a).stage() == Stage::Bench);
+    run(app, 3);
+    assert_eq!(phase(app), RoastPhase::Done);
+    assert_eq!(open(app), [Bench, Room]);
+    assert_eq!(camera(app), at(Bench));
+    // Enter after Done does not reset the machine behind the game's back.
+    send(app, CycleAction::Next);
+    assert_eq!(phase(app), RoastPhase::Done);
+}
+
+/// Weigh, bag, cup.
+fn bench_to_result(app: &mut App) {
+    use Station::*;
+    press(app, GameCommand::Weighed);
+    press(app, GameCommand::Bagged);
+    assert_eq!(open(app), [Cupping, Room]);
+    assert_eq!(camera(app), at(Cupping));
+    press(app, GameCommand::Cupped);
+    assert_eq!(game(app).stage(), Stage::Result);
+    let b = game(app).batch().unwrap();
+    assert!(b.roast.as_ref().unwrap().curve.len() > 300);
+    assert!(b.bags.unwrap().count > 20);
+    assert!(b.cup.as_ref().unwrap().score > 70.0);
+}
+
+#[test]
+fn the_whole_loop_headless() {
+    use Station::*;
+    let mut app = start();
+    // The demo: nothing gated, nothing moved.
+    assert!(!game(&app).playing());
+    assert_eq!(open(&app), Station::ALL);
+    assert_eq!(camera(&app), CameraMode::Photo);
+
+    press(&mut app, GameCommand::Play);
+    assert_eq!(open(&app), [Buy, Room]);
+    assert_eq!(camera(&app), at(Buy));
+    // Nothing starts before a lot is chosen, and closed stations stay closed.
+    send(&mut app, CycleAction::Next);
+    assert_eq!(phase(&app), RoastPhase::Idle);
+    send(&mut app, StationRequest(at(Bench)));
+    assert_eq!(camera(&app), at(Buy));
+
+    press(&mut app, GameCommand::ChooseLot(COLOMBIA));
+    assert_eq!(camera(&app), at(Roast));
+    roast_to_bench(&mut app);
+    bench_to_result(&mut app);
+    let first = game(&app).batch().unwrap().clone();
+
+    press(&mut app, GameCommand::RoastAgain);
+    assert_eq!(phase(&app), RoastPhase::Idle, "reset through the cycle");
+    assert_eq!(camera(&app), at(Roast));
+    let b = game(&app).batch().unwrap();
+    assert_eq!((b.number, b.lot), (2, COLOMBIA));
+    assert!(b.roast.is_none() && b.bags.is_none() && b.cup.is_none());
+    run(&mut app, 40);
+    assert_eq!(game(&app).step(), RoastStep::Loaded);
+    roast_to_bench(&mut app);
+    bench_to_result(&mut app);
+
+    press(&mut app, GameCommand::ChangeLot);
+    assert_eq!(camera(&app), at(Buy));
+    assert_eq!(game(&app).batch(), None);
+    press(&mut app, GameCommand::ChooseLot(BRAZIL));
+    assert_eq!(app.world().resource::<CurrentLot>().0, BRAZIL);
+    roast_to_bench(&mut app);
+    assert_eq!(app.world().resource::<RoastCycle>().lot, BRAZIL);
+    let b = game(&app).batch().unwrap();
+    assert_eq!(b.number, 3);
+    assert_ne!(
+        b.roast.as_ref().unwrap().curve,
+        first.roast.unwrap().curve,
+        "a new curve"
+    );
+
+    // Back to the demo: everything open, Enter works as it always did.
+    press(&mut app, GameCommand::Quit);
+    assert_eq!(*game(&app), GameState::default());
+    assert_eq!(open(&app), Station::ALL);
+    assert_eq!(camera(&app), CameraMode::Photo);
+    assert_eq!(app.world().resource::<CurrentLot>().0, COLOMBIA);
+    send(&mut app, CycleAction::Next);
+    until(&mut app, "Done", |a| phase(a) == RoastPhase::Done);
+    send(&mut app, CycleAction::Next);
+    assert_eq!(phase(&app), RoastPhase::Idle);
+}
+
+#[test]
+fn aborts_and_emergency_stops_headless() {
+    let mut app = start();
+    // Play pulls a running demo roast back to Idle.
+    send(&mut app, CycleAction::Next);
+    assert_eq!(phase(&app), RoastPhase::Preheat);
+    send(&mut app, GameCommand::Play);
+    assert_eq!(phase(&app), RoastPhase::Idle);
+    send(&mut app, GameCommand::ChooseLot(COLOMBIA));
+
+    // Esc while preheating.
+    send(&mut app, CycleAction::Next);
+    send(&mut app, CycleAction::Abort);
+    assert_eq!(game(&app).notice(), Some(Notice::PreheatCancelled));
+
+    // Esc mid-roast: its own emergency stop is not reported as one.
+    send(&mut app, CycleAction::Next);
+    until(&mut app, "the roast", |a| phase(a) == RoastPhase::Roast);
+    send(&mut app, CycleAction::Abort);
+    assert_eq!(game(&app).notice(), Some(Notice::BatchScrapped));
+    assert_eq!(game(&app).step(), RoastStep::Loaded);
+
+    // The emergency stop mid-roast aborts the roast.
+    send(&mut app, CycleAction::Next);
+    until(&mut app, "the roast", |a| phase(a) == RoastPhase::Roast);
+    send(&mut app, RoasterCommand::EmergencyStop);
+    assert_eq!(phase(&app), RoastPhase::Idle);
+    assert_eq!(game(&app).notice(), Some(Notice::EmergencyStopped));
+    assert!(game(&app).batch().unwrap().roast.is_none());
+
+    // While cooling it only stops the motors; Esc then keeps the batch.
+    send(&mut app, CycleAction::Next);
+    until(&mut app, "cooling", |a| phase(a) == RoastPhase::Cool);
+    send(&mut app, RoasterCommand::EmergencyStop);
+    assert_eq!(phase(&app), RoastPhase::Cool);
+    assert_eq!(game(&app).step(), RoastStep::Cooling);
+    send(&mut app, CycleAction::Abort);
+    assert_eq!(game(&app).stage(), Stage::Bench);
+    assert_eq!(game(&app).notice(), Some(Notice::CoolingCutShort));
+
+    // At the bench Esc leaves the batch alone.
+    let batch = game(&app).batch().cloned();
+    send(&mut app, CycleAction::Abort);
+    assert_eq!(game(&app).batch().cloned(), batch);
+    assert_eq!(game(&app).stage(), Stage::Bench);
+}
+
+/// In Photo mode the flow does not pull the camera back when the beans are cool.
+#[test]
+fn photo_mode_is_left_alone() {
+    let mut app = start();
+    send(&mut app, GameCommand::Play);
+    send(&mut app, GameCommand::ChooseLot(COLOMBIA));
+    send(&mut app, StationRequest(CameraMode::Photo));
+    send(&mut app, CycleAction::Next);
+    until(&mut app, "the bench", |a| game(a).stage() == Stage::Bench);
+    run(&mut app, 40);
+    assert_eq!(camera(&app), CameraMode::Photo);
+}
