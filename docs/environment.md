@@ -16,6 +16,7 @@ CoffeeVisual reads these environment variables at startup. Anything that takes s
 | `COFFEEVISUAL_UI_STATE=idle\|preheat\|charge\|roast\|drop\|cool\|done` | Pin the roast cycle to a phase (handy with `COFFEEVISUAL_SHOTS`). |
 | `COFFEEVISUAL_UI_HELP=1` | Start with the help panel open (for headless UI screenshots). |
 | `COFFEEVISUAL_UI_SETTINGS=1` | Start with the settings pop-up open. |
+| `COFFEEVISUAL_HUD=0\|photo` | Roast graph at start: `0` switched off, `photo` asked for in Photo mode. Default: on at the Roast station only. |
 | `COFFEEVISUAL_SETTLE_LOG=1` | Debug: print a `SETTLE steps=… awake=…` line when the starting bean pile has settled. |
 
 ## Headless and capture
@@ -33,6 +34,8 @@ CoffeeVisual reads these environment variables at startup. Anything that takes s
 | `COFFEEVISUAL_RECORD_SECS=<n>` | With `COFFEEVISUAL_RECORD_PHASE`: clip length in seconds (default 15). |
 | `COFFEEVISUAL_STEER=<script>` | Scripts the gas and airflow for a headless run, as if a player held the dials: `gas=75@0,gas=55@200,air=80@330,drop@480` (times are roast seconds since the charge; 0 applies before the charge; `drop` presses Next during Roast). The first command switches Auto roast off, as a key press does. |
 | `COFFEEVISUAL_RECORD_FPS=<n>` | With `COFFEEVISUAL_RECORD`: frame rate (default 15, also for full-cycle recordings). |
+| `COFFEEVISUAL_HUD_SHOTS=<dir>` | With `COFFEEVISUAL_HEADLESS=1`: one roast watched from the Roast station at 12x, saving `hud_before.png`, `hud_roast_<s>.png` and `hud_after.png`, then exit. Works with `COFFEEVISUAL_STEER`. |
+| `COFFEEVISUAL_HUD_AT=<s,s,…>` | With `COFFEEVISUAL_HUD_SHOTS`: the roast seconds to capture (default `150,330,510`). |
 
 For example, to take a Cool-phase screenshot: `COFFEEVISUAL_UI_STATE=cool COFFEEVISUAL_SHOTS=out cargo run`.
 
@@ -42,5 +45,6 @@ For example, to take a Cool-phase screenshot: `COFFEEVISUAL_UI_STATE=cool COFFEE
 | --- | --- |
 | `COFFEEVISUAL_BENCH=<seconds>` | Benchmark mode: hold a busy phase, print fps and timings, then exit. |
 | `COFFEEVISUAL_BENCH_PHASE=charge\|drop\|cool` | With `COFFEEVISUAL_BENCH`: the phase to hold (default `cool`). |
+| `COFFEEVISUAL_HUD_COST=1` | With `COFFEEVISUAL_HEADLESS=1`: time the frames of one 12x roast at the Roast station, print a `HUD_COST` line, then exit. Compare with `COFFEEVISUAL_HUD=0`. |
 
 For a repeatable ladder across bean counts and phases, use `scripts/bench.py`.

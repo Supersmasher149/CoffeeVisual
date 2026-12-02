@@ -49,9 +49,10 @@ The control bar along the bottom has a button for every key below, and the strip
 | `Up` `Down` | Gas up / down by 5% |
 | `Right` `Left` | Airflow up / down by 5% |
 | `.` | Pause / resume the roast clock |
+| `M` | Show or hide the roast graph: bean and air temperature and rate of rise against a target, warnings and development (at the Roast station, or on demand in Photo mode) |
 | `[` `]` | Slower / faster game speed (1x, 3x, 6x, 12x) |
 | `Esc` | Abort the roast (with an emergency stop); closes the help panel first if it is open |
-| `S` | Settings pop-up: bean count, bean physics, game speed (1x to 12x), pause, auto roast, roastery scenery on/off, reduce motion, FPS counter, help hint. Bean count and physics change only in Idle or Done. |
+| `S` | Settings pop-up: bean count, bean physics, game speed (1x to 12x), pause, auto roast, roastery scenery on/off, reduce motion, roast graph, FPS counter, help hint. Bean count and physics change only in Idle or Done. |
 | `F3` | Show or hide the FPS counter |
 | `H` | Help |
 
