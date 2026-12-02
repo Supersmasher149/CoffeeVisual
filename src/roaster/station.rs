@@ -103,8 +103,8 @@ pub enum CameraMode {
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StationRequest(pub CameraMode);
 
-/// Which stations may be visited. Everything is open until the game state exists
-/// (slice task 7), which then closes the ones whose input is missing. Photo mode is
+/// Which stations may be visited. Everything is open in the demo; while playing, the
+/// game state (`game/plugin.rs`) closes the ones whose input is missing. Photo mode is
 /// always allowed.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StationAccess {
@@ -413,6 +413,13 @@ impl CameraRig {
             .find(|s| access.open[s.index()])
     }
 
+    /// The last station if it is still open, else the first open one after it.
+    fn reopen(&self, access: &StationAccess) -> Option<Station> {
+        (0..5)
+            .map(|i| Station::ALL[(self.last_station.index() + i) % 5])
+            .find(|s| access.open[s.index()])
+    }
+
     fn set_mode(&mut self, mode: CameraMode) {
         self.mode = mode;
         if let CameraMode::Station(s) = mode {
@@ -574,7 +581,8 @@ fn wanted_mode(
     }
     if keys.just_pressed(KeyCode::KeyP) {
         return Some(match rig.shown() {
-            CameraMode::Photo => CameraMode::Station(rig.last_station),
+            // Back to the last station, or the next open one if it has closed since.
+            CameraMode::Photo => CameraMode::Station(rig.reopen(access)?),
             CameraMode::Station(_) => CameraMode::Photo,
         });
     }
@@ -1194,6 +1202,16 @@ mod tests {
         assert!(access.allows(CameraMode::Photo));
         access.open = [false; 5];
         assert_eq!(rig.next_station(&access), None);
+    }
+
+    #[test]
+    fn p_skips_a_station_that_closed_meanwhile() {
+        let mut access = StationAccess::default();
+        let rig = CameraRig::new(true);
+        assert_eq!(rig.reopen(&access), Some(Station::Roast));
+        access.open[Station::Roast.index()] = false;
+        access.open[Station::Bench.index()] = false;
+        assert_eq!(rig.reopen(&access), Some(Station::Cupping));
     }
 
     #[test]

@@ -19,6 +19,14 @@ The first build compiles all of Bevy and takes several minutes; later builds are
 
 To build a double-clickable app, make sure Python 3 is installed, then run `scripts/package-macos.sh` (or double-click `scripts/package-macos.command` in Finder). It produces `dist/CoffeeVisual.app`, which runs without a terminal; open it from Finder or with `open dist/CoffeeVisual.app`. Pass `--out DIR` to choose another output directory. The script builds in release mode using a separate Cargo cache at `target/macos-package`, so the first run takes a while; pass `--debug` for a quicker dev-profile build. The app is ad-hoc signed for local use and is not notarized.
 
+## Playing
+
+The app opens as a hands-off demo. Click **Play the game** (top left) to play the loop: choose a lot of green coffee, roast it, weigh and bag it, cup it, then roast again or change lot. Stations open as their input arrives (a greyed tab says why when you point at it), and **Quit to demo** leaves. The Buy, Bench and Cupping stations and the result card are still placeholder panels.
+
+- Aborting (`Esc`) while preheating keeps the beans; aborting or hitting the emergency stop while the beans roast throws that batch out and reloads the lot.
+- After the drop the roast is yours: aborting the cooling just sends it to the bench.
+- A roast that gets too hot or runs 20 minutes is dropped for you and kept.
+
 ## Controls
 
 The control bar along the bottom has a button for every key below, and the strip along the top shows the roast phase, timer and bean temperature. Press `H` (or click the Help hint) to see every key in the app.

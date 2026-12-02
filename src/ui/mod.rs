@@ -8,6 +8,8 @@
 //! - top right: the gear Settings button and its pop-up (`S`, `settings.rs`)
 //! - bottom centre: the control bar ([`UiSlots::bottom_centre`])
 //! - bottom right: the FPS counter (`F3`)
+//! - the game's Play button, placeholder panel and closed-station hint
+//!   (`game_panel.rs`)
 //!
 //! # Adding a panel or button (for example a settings pop-up)
 //!
@@ -28,7 +30,10 @@
 //! Keep text writes to when values change, never every frame.
 
 mod controlbar;
+mod game_panel;
 mod help;
+#[cfg(test)]
+pub use game_panel::GameButton;
 mod progress;
 mod settings;
 mod stations;
@@ -80,6 +85,7 @@ impl Plugin for UiPlugin {
                 controlbar::ControlBarPlugin,
                 settings::SettingsPlugin,
                 stations::StationTabsPlugin,
+                game_panel::GamePanelPlugin,
             ))
             .add_systems(Startup, spawn_root)
             .add_systems(PreUpdate, track_pointer.after(PickingSystems::Hover))

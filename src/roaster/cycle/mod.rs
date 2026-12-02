@@ -66,7 +66,42 @@ pub enum CycleAction {
     Next,
     /// Esc: back to Idle with an emergency stop.
     Abort,
+    /// Back to Idle quietly, from any phase: what the game flow sends between batches.
+    Reset,
 }
+
+/// What the game flow allows `Next` to do. Both are true in the demo.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CycleGate {
+    /// Start a roast from Idle.
+    pub start: bool,
+    /// Reset a finished roast (`Next` in Done).
+    pub reset: bool,
+}
+
+impl Default for CycleGate {
+    fn default() -> Self {
+        Self {
+            start: true,
+            reset: true,
+        }
+    }
+}
+
+impl CycleGate {
+    /// Whether `Next` does anything in `phase`.
+    pub fn allows_next(&self, phase: RoastPhase) -> bool {
+        match phase {
+            RoastPhase::Idle => self.start,
+            RoastPhase::Done => self.reset,
+            _ => true,
+        }
+    }
+}
+
+/// The system that steps the cycle; the game flow runs just before and after it.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CycleDrive;
 
 /// The time keys: `.` pauses and resumes, `[` and `]` step the game speed.
 fn time_keys(
@@ -101,6 +136,17 @@ fn cycle_keys(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<CycleActio
     }
 }
 
+/// Of two actions in one frame: Abort wins over Reset, Reset over Next (as Esc did
+/// over Enter).
+fn strongest(a: Option<CycleAction>, b: CycleAction) -> CycleAction {
+    use CycleAction::*;
+    match (a, b) {
+        (Some(Abort), _) | (_, Abort) => Abort,
+        (Some(Reset), _) | (_, Reset) => Reset,
+        _ => Next,
+    }
+}
+
 /// Esc while Idle does nothing: there is nothing to abort, and it must not
 /// send an emergency stop to a machine the person set up by hand.
 fn want_action(want: Option<CycleAction>, phase: RoastPhase) -> Option<CycleAction> {
@@ -116,6 +162,7 @@ fn drive_cycle(
     mut settings: ResMut<Settings>,
     settling: Res<BeanSettling>,
     lot: Res<CurrentLot>,
+    gate: Res<CycleGate>,
     mut actions: MessageReader<CycleAction>,
     controls: Res<RoasterControls>,
     mut cycle: ResMut<RoastCycle>,
@@ -148,11 +195,11 @@ fn drive_cycle(
     if cycle.phase == RoastPhase::Roast && cur.discharge_gate_open {
         cycle.end_roast(RoastEnd::Player);
     }
-    // Abort wins over Next, as Esc did over Enter.
-    let want = actions.read().fold(None, |acc, a| match (acc, a) {
-        (Some(CycleAction::Abort), _) => acc,
-        _ => Some(*a),
-    });
+    // A Next the game flow does not allow here is dropped.
+    let want = actions
+        .read()
+        .filter(|a| **a != CycleAction::Next || gate.allows_next(cycle.phase))
+        .fold(None, |acc, a| Some(strongest(acc, *a)));
     match want_action(want, cycle.phase) {
         Some(CycleAction::Abort) => {
             cycle.abort();
@@ -160,6 +207,7 @@ fn drive_cycle(
             cur.apply(RoasterCommand::EmergencyStop);
         }
         Some(CycleAction::Next) => cycle.press_enter(),
+        Some(CycleAction::Reset) => cycle.abort(),
         None => cycle.step(settings.sim_dt(time.delta_secs())),
     }
     sent.extend(cycle.sync(&cur));
@@ -190,6 +238,7 @@ impl Plugin for CyclePlugin {
             || std::env::var_os("COFFEEVISUAL_RECORD").is_some();
         app.init_resource::<RoastCycle>()
             .init_resource::<CurrentLot>()
+            .init_resource::<CycleGate>()
             .insert_resource(Settings::new(bean_count(), locked))
             .init_resource::<BeanSettling>()
             .add_message::<CycleAction>()
@@ -202,7 +251,7 @@ impl Plugin for CyclePlugin {
                     apply_settings,
                     cycle_keys,
                     time_keys,
-                    drive_cycle.after(apply_commands),
+                    drive_cycle.after(apply_commands).in_set(CycleDrive),
                     animate_beans.after(drive_rotors),
                 )
                     .chain(),
@@ -213,6 +262,36 @@ impl Plugin for CyclePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abort_beats_reset_beats_next() {
+        use CycleAction::*;
+        let pick = |all: &[CycleAction]| all.iter().fold(None, |a, b| Some(strongest(a, *b)));
+        assert_eq!(pick(&[Next, Abort, Reset]), Some(Abort));
+        assert_eq!(pick(&[Abort, Next]), Some(Abort));
+        assert_eq!(pick(&[Next, Reset, Next]), Some(Reset));
+        assert_eq!(pick(&[Next, Next]), Some(Next));
+        assert_eq!(pick(&[]), None);
+    }
+
+    #[test]
+    fn a_closed_gate_only_stops_start_and_reset() {
+        let shut = CycleGate {
+            start: false,
+            reset: false,
+        };
+        for p in [
+            RoastPhase::Preheat,
+            RoastPhase::Charge,
+            RoastPhase::Roast,
+            RoastPhase::Drop,
+            RoastPhase::Cool,
+        ] {
+            assert!(shut.allows_next(p));
+        }
+        assert!(!shut.allows_next(RoastPhase::Idle) && !shut.allows_next(RoastPhase::Done));
+        assert!(CycleGate::default().allows_next(RoastPhase::Idle));
+    }
 
     #[test]
     fn abort_in_idle_is_a_no_op() {

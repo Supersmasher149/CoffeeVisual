@@ -49,6 +49,7 @@ pub fn headless() -> bool {
             env_on("COFFEEVISUAL_BENCH")
                 || env_on("COFFEEVISUAL_RECORD")
                 || env_on("COFFEEVISUAL_STATIONS")
+                || env_on("COFFEEVISUAL_GAME_TOUR")
                 || env_on("COFFEEVISUAL_SHOTS")
         }
     }
@@ -71,11 +72,11 @@ fn headless_size() -> UVec2 {
 
 /// The image the main camera renders into in headless mode. Absent in windowed mode.
 #[derive(Resource, Clone)]
-pub struct HeadlessTarget(pub Handle<Image>);
+pub(crate) struct HeadlessTarget(pub Handle<Image>);
 
 /// Saves what the main camera sees to `path` (PNG): a readback of the off-screen
 /// image in headless mode, of the primary window otherwise.
-pub(super) fn capture(commands: &mut Commands, target: Option<&HeadlessTarget>, path: String) {
+pub(crate) fn capture(commands: &mut Commands, target: Option<&HeadlessTarget>, path: String) {
     let shot = match target {
         Some(t) => Screenshot::image(t.0.clone()),
         None => Screenshot::primary_window(),

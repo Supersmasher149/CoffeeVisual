@@ -3,7 +3,6 @@ use bevy::prelude::*;
 mod bag;
 mod bean;
 mod fps;
-#[allow(dead_code)] // not wired in until the cycle uses it (game-design slice task 3)
 mod game;
 mod roaster;
 mod scenery;
@@ -51,5 +50,6 @@ pub(crate) fn add_game(app: &mut App, headless: bool) {
         .add_plugins(bag::BagPlugin)
         .add_plugins(ui::UiPlugin)
         .add_plugins(bean::BeanPlugin)
-        .add_plugins(scenery::ScenePlugin);
+        .add_plugins(scenery::ScenePlugin)
+        .add_plugins(game::GamePlugin);
 }

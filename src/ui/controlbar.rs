@@ -10,8 +10,8 @@ use super::style::*;
 use super::{UiPointer, UiSlots};
 use crate::roaster::DIAL_KEYS;
 use crate::roaster::{
-    BeanSettling, CameraView, CycleAction, RoastCycle, RoastPhase, RoasterCommand, RoasterControls,
-    Settings, SettingsRequest,
+    BeanSettling, CameraView, CycleAction, CycleGate, RoastCycle, RoastPhase, RoasterCommand,
+    RoasterControls, Settings, SettingsRequest,
 };
 use bevy::prelude::*;
 
@@ -272,17 +272,23 @@ fn spawn_bar(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
 
 /// Lights toggles from the machine state, greys out Abort, relabels Next. Writes
 /// only when something differs, so the styling system sees real changes only.
+#[allow(clippy::too_many_arguments)]
 fn update_states(
     controls: Res<RoasterControls>,
     cycle: Res<RoastCycle>,
     settling: Res<BeanSettling>,
     settings: Res<Settings>,
+    gate: Res<CycleGate>,
     mut last_phase: Local<Option<RoastPhase>>,
     mut buttons: Query<(&BarAction, &mut ButtonState, &Children)>,
     mut labels: Query<&mut Text, With<ButtonLabel>>,
 ) {
     let phase_changed = *last_phase != Some(cycle.phase);
-    if !controls.is_changed() && !phase_changed && !settling.is_changed() && !settings.is_changed()
+    if !controls.is_changed()
+        && !phase_changed
+        && !settling.is_changed()
+        && !settings.is_changed()
+        && !gate.is_changed()
     {
         return;
     }
@@ -290,7 +296,8 @@ fn update_states(
     for (action, mut state, children) in &mut buttons {
         let want = ButtonState {
             lit: action.lit_with(&controls, settings.paused),
-            enabled: action.enabled(cycle.phase, settling.0),
+            enabled: action.enabled(cycle.phase, settling.0)
+                && (*action != BarAction::Next || gate.allows_next(cycle.phase)),
         };
         if *state != want {
             *state = want;

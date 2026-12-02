@@ -79,6 +79,8 @@ The flow goes through the stations in order, with smooth fly-overs like today's 
 
 > **As built (slice task 6).** Part toggles moved to `Z X C V N`. The HUD hides for a move and returns at the end instead of fading (Bevy 0.18 UI has no per-node opacity). The Room view is a long-lens perspective (22 degrees), not orthographic, and hides the ceiling beams while the camera is above them. The app still starts in Photo mode until the game flow (task 7) starts it at a station.
 
+> **As built (slice task 7, game state and flow).** The app still starts as the demo; a **Play the game** button enters the loop (a first station jump does not, so looking around the demo never gates or resets anything) and **Quit to demo** leaves. The lot can be changed until the roast starts; the Roast station closes at the drop and the Bench opens when the cycle reaches Done. A bagged batch cannot go back to the Bench, and after cupping only Cupping and Room are open until Roast again or Change lot. Abort while preheating keeps the beans; abort or emergency stop while charging or roasting throws the batch out and reloads the same lot (there is no money yet); after the drop the emergency stop only halts the motors and an abort sends the batch to the Bench as it is; a roast dropped by the 235 °C or 20 minute limit is kept and scored. Until tasks 8 to 11 land, one placeholder panel confirms each step.
+
 > **Technical notes.** `CameraView` is already a message with a fly-in; a `Station` enum plus a table of (focus point, distance, yaw, pitch, height) per station extends it. The orbit camera stays on the same entity, so `Hdr`, bloom, AgX and the environment light carry over. A fixed station disables orbit input; photo mode re-enables it.
 
 ---
