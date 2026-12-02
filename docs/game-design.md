@@ -140,6 +140,8 @@ with a hard cap of 0.6 if any "baked" or "underdeveloped" defect fires. The resu
 > **Technical notes.** `cycle/phase.rs` today is a fixed clock with a fixed `roast_curve`. The model replaces `bean_temp` with a stateful `ThermalModel` (plain data, unit-tested) stepped by the cycle; `RoastCycle` keeps the phase names, so the progress strip and UI still work. Gas and airflow go through the existing `RoasterCommand` route as new commands (`SetGas(f32)`, `SetAir(f32)`), so keys, mouse and the cycle share one interface. The console already has a selector knob and buttons; gas and airflow can be two new rotary knobs on the console face (new pivot nodes in `parts.rs`, added to the name table in `controls.rs::setup_controls`). Moisture, density, and the first-crack threshold become fields of a `Lot`.
 >
 > **As built (slice task 3).** The model is charged when the Roast phase begins; Preheat and Charge keep their timed ramp to the charge temperature (the charge-temperature control comes later). Pause and the 1x/3x/6x/12x speeds are `Settings`; an Auto roast setting (on until the player touches gas or airflow) follows `Recipe::default_auto` and drops at 9:00, so the 12x demo still runs hands-off. Gas and airflow keys are the arrow keys, because W/A/S/D clash with settings.
+>
+> **As built (slice task 4).** Two knobs with 0 to 100 marks sit on the console face; the marks themselves light up to the value (no separate lamps). Drag right or up to raise, or scroll (5% a notch); the keys stay the arrow keys, not W/S. To fit them the console was made about 5 cm taller with a smaller screen and the buttons moved down, and the Roast camera moved a little closer (3.2 m to 2.8 m) and to the left.
 
 ### 3.2 Buying green beans
 

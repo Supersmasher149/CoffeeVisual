@@ -38,10 +38,12 @@ pub enum Mat {
     PanFloor,
     /// Perforated guard below the hopper throat.
     Guard,
+    /// Light print on the console dials (scale marks, lettering).
+    Ink,
 }
 
 impl Mat {
-    pub const ALL: [Mat; 17] = [
+    pub const ALL: [Mat; 18] = [
         Mat::Black,
         Mat::BlackPanel,
         Mat::Cyclone,
@@ -59,6 +61,7 @@ impl Mat {
         Mat::Label,
         Mat::PanFloor,
         Mat::Guard,
+        Mat::Ink,
     ];
 }
 
@@ -191,6 +194,7 @@ pub fn build_materials(
                 Mat::Label => pbr(Color::srgb(0.55, 0.55, 0.57), 0.4, 0.5),
                 Mat::PanFloor => perforated(9.0),
                 Mat::Guard => perforated(3.0),
+                Mat::Ink => pbr(Color::srgb(0.82, 0.82, 0.8), 0.0, 0.6),
             };
             (m, materials.add(material))
         })
@@ -240,11 +244,12 @@ mod tests {
                 | Mat::Yellow
                 | Mat::Label
                 | Mat::PanFloor
-                | Mat::Guard => {}
+                | Mat::Guard
+                | Mat::Ink => {}
             }
         }
         let mut set: Vec<Mat> = Mat::ALL.to_vec();
         set.dedup();
-        assert_eq!(set.len(), 17);
+        assert_eq!(set.len(), 18);
     }
 }

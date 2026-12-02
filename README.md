@@ -33,6 +33,7 @@ The control bar along the bottom has a button for every key below, and the strip
 | `F` `B` `L` `R` | Front, back, left and right views (Photo mode; at a station they switch to it) |
 | `T`, `G` | Three-quarter view, fly in to the coffee bean (Photo mode) |
 | Click a part or console button | Toggle it |
+| Drag a console knob, or scroll over it | Set gas or airflow (drag right or up to raise; the wheel moves 5% a notch). Like the arrow keys, this turns Auto roast off |
 | `Z` `X` `C` `V` `N` | Hopper gate, discharge gate, trier, drum motor, agitator motor |
 | `Space` | Emergency stop (stops drum and agitator, closes both gates) |
 | `Backspace` | Reset the machine to its startup state |

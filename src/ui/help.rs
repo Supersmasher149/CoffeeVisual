@@ -53,6 +53,7 @@ pub const HELP: [(&str, &[(&str, &str)]); 5] = [
             ("Enter", "start / next phase / drop / new roast"),
             ("Up Down", "gas up / down (5%)"),
             ("Right Left", "airflow up / down (5%)"),
+            ("Knobs", "drag or scroll: gas / airflow"),
             (".", "pause / resume"),
             ("[ ]", "slower / faster: 1x 3x 6x 12x"),
             ("Esc", "abort (emergency stop)"),

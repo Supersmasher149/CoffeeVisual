@@ -24,6 +24,7 @@
 //! exactly as it was until the game flow exists and starts the game at a station.
 
 use super::demo::{HeadlessTarget, OrbitCamera, capture};
+use super::knobs::KnobPointer;
 use crate::ui::UiSlots;
 use bevy::prelude::*;
 use std::f32::consts::PI;
@@ -186,7 +187,7 @@ pub fn framing(s: Station) -> OrbitPose {
         // Low, a little above the sacks, looking into the corner from beside the machine.
         Station::Buy => p([-2.0, 0.5, -1.0], 0.24, 0.30, 3.4, 42.0),
         // The operator's view: console and trier at the front, drum above, pan below.
-        Station::Roast => p([-0.05, 1.2, 0.4], -0.08, 0.17, 3.2, 40.0),
+        Station::Roast => p([-0.12, 1.25, 0.4], -0.16, 0.25, 2.8, 40.0),
         // From the front and above the bench, the scale in the middle.
         Station::Bench => p([2.25, 0.98, -1.85], 0.10, 0.55, 2.1, 40.0),
         // Close and low across the tray, along the bench from its right end.
@@ -376,7 +377,7 @@ pub struct CameraRig {
 }
 
 impl CameraRig {
-    fn new(enabled: bool) -> Self {
+    pub(super) fn new(enabled: bool) -> Self {
         Self {
             mode: CameraMode::Photo,
             enabled,
@@ -586,6 +587,7 @@ fn wanted_mode(
 pub(super) fn station_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    knob: Option<Res<KnobPointer>>,
     access: Res<StationAccess>,
     reduce: Res<ReduceMotion>,
     mut requests: MessageReader<StationRequest>,
@@ -602,8 +604,12 @@ pub(super) fn station_input(
         return;
     }
     // Any key or click lands the move at once (but not on the frame it began).
-    let pressed =
-        keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
+    // A press that takes hold of a console knob turns it; it does not skip.
+    let on_knob = knob.is_some_and(|k| k.held.is_some());
+    let pressed = keys.get_just_pressed().next().is_some()
+        || mouse
+            .get_just_pressed()
+            .any(|&b| !(on_knob && b == MouseButton::Left));
     if let Some(f) = rig.flight
         && f.age > 0
         && pressed
@@ -962,6 +968,36 @@ mod tests {
         }
     }
 
+    /// The console knobs are big enough to read and hit from the Roast camera, in
+    /// front of it and not behind the cooling pan.
+    #[test]
+    fn the_roast_camera_can_read_and_reach_the_knobs() {
+        let pose = framing(Station::Roast);
+        let pan = (Vec3::new(-0.433, 0.72, 0.36), Vec3::new(0.433, 0.97, 1.23));
+        for dial in ["GasDial", "AirDial"] {
+            let world = crate::roaster::parts::world_of(dial);
+            let centre = world.transform_point3(Vec3::ZERO);
+            let (ndc, front) = project(&pose, centre);
+            assert!(front && ndc.x.abs() < 0.8 && ndc.y.abs() < 0.7, "{ndc}");
+            // The scale's width on a 1080-line screen.
+            let left = project(&pose, world.transform_point3(Vec3::new(-0.037, 0.0, 0.0))).0;
+            let right = project(&pose, world.transform_point3(Vec3::new(0.037, 0.0, 0.0))).0;
+            let px = (right.x - left.x).abs() * 960.0;
+            assert!(px > 32.0, "{dial} is only {px} px wide");
+            for corner in [(-0.03, -0.03), (0.03, -0.03), (-0.03, 0.03), (0.03, 0.03)] {
+                let p = world.transform_point3(Vec3::new(corner.0, corner.1, 0.02));
+                // A square pan box is more than the round pan covers.
+                let rim = |q: Vec3| (q.x * q.x + (q.z - 0.795).powi(2)).sqrt() < 0.4325;
+                let eye = pose.eye();
+                let blocked = (0..2000).any(|i| {
+                    let q = eye.lerp(p, i as f32 / 2000.0);
+                    rim(q) && q.y > pan.0.y && q.y < pan.1.y
+                });
+                assert!(!blocked, "the pan hides {dial} at {p}");
+            }
+        }
+    }
+
     #[test]
     fn nothing_big_sits_between_the_camera_and_the_subject() {
         for s in Station::ALL {
@@ -1278,6 +1314,22 @@ mod tests {
         let rig = app.world().resource::<CameraRig>();
         assert!(!rig.flying());
         assert_eq!(rig.mode, CameraMode::Station(Station::Roast));
+    }
+
+    #[test]
+    fn a_press_on_a_knob_does_not_land_a_flight() {
+        let mut app = app();
+        app.insert_resource(KnobPointer {
+            over: Some(crate::roaster::knobs::Dial::Gas),
+            held: Some(crate::roaster::knobs::Dial::Gas),
+        });
+        send(&mut app, CameraMode::Station(Station::Bench));
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert!(app.world().resource::<CameraRig>().flying());
     }
 
     #[test]
