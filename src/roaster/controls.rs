@@ -234,6 +234,7 @@ impl Plugin for ControlsPlugin {
             app.add_plugins(MeshPickingPlugin);
         }
         app.init_resource::<RoasterControls>()
+            .init_resource::<DialKeys>()
             .init_resource::<AgitatorAngle>()
             .init_resource::<HighlightCache>()
             .init_resource::<DragGuard>()
@@ -288,11 +289,26 @@ pub const DIAL_KEYS: [(KeyCode, RoasterCommand); 4] = [
     (KeyCode::ArrowLeft, RoasterCommand::AirBy(-DIAL_STEP)),
 ];
 
-fn keyboard(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<RoasterCommand>) {
+/// Whether the arrow keys turn the dials. A station that borrows the arrows (the
+/// Cupping tray, while the game is played) switches it off.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialKeys(pub bool);
+
+impl Default for DialKeys {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+fn keyboard(
+    keys: Res<ButtonInput<KeyCode>>,
+    dials: Res<DialKeys>,
+    mut out: MessageWriter<RoasterCommand>,
+) {
     use RoasterCommand::*;
     for (key, cmd) in PART_KEYS
         .into_iter()
-        .chain(DIAL_KEYS)
+        .chain(DIAL_KEYS.into_iter().filter(|_| dials.0))
         .chain([(KeyCode::Space, EmergencyStop), (KeyCode::Backspace, Reset)])
     {
         if keys.just_pressed(key) {

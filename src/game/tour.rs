@@ -6,6 +6,7 @@
 
 use super::bench::{BenchDesk, BenchStep, STACK_MAX};
 use super::buy::BuyInput;
+use super::cupping::CupAction;
 use super::state::{GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{
     BeanSettling, CameraMode, CameraRig, CycleAction, HeadlessTarget, RoastCycle, RoastPhase,
@@ -21,6 +22,7 @@ enum Step {
     Buy(BuyInput),
     Cycle(CycleAction),
     Station(Station),
+    Cup(CupAction),
     Machine(RoasterCommand),
     Speed(f32),
     /// What Enter or a click on the scale does at the Bench.
@@ -36,7 +38,9 @@ enum Step {
 
 fn script() -> Vec<Step> {
     use self::Step::Buy;
-    use self::Step::{Bench, Confirm, Cycle, Game, Machine, Moment, Shot, Speed, Station, Until};
+    use self::Step::{
+        Bench, Confirm, Cup, Cycle, Game, Machine, Moment, Shot, Speed, Station, Until,
+    };
     use BuyInput::{HoverCard, HoverSack, Select, Step};
     use GameCommand::*;
     vec![
@@ -77,7 +81,10 @@ fn script() -> Vec<Step> {
         Station(self::Station::Room),
         Shot("08b_room_after_done"),
         Station(self::Station::Cupping),
-        Game(Cupped),
+        Cup(CupAction::Confirm),
+        Shot("09_cup_picked"),
+        Cup(CupAction::Reveal),
+        Until(|g, _| g.stage() == Stage::Result),
         Shot("09_result"),
         Game(RoastAgain),
         Shot("10_roast_again"),
@@ -122,6 +129,7 @@ struct Out<'w> {
     buy: MessageWriter<'w, BuyInput>,
     cycle: MessageWriter<'w, CycleAction>,
     camera: MessageWriter<'w, StationRequest>,
+    cup: MessageWriter<'w, CupAction>,
     machine: MessageWriter<'w, RoasterCommand>,
     settings: MessageWriter<'w, SettingsRequest>,
     exit: MessageWriter<'w, AppExit>,
@@ -184,6 +192,7 @@ fn run(
         Step::Buy(i) => drop(out.buy.write(i)),
         Step::Cycle(a) => drop(out.cycle.write(a)),
         Step::Station(s) => drop(out.camera.write(StationRequest(CameraMode::Station(s)))),
+        Step::Cup(a) => drop(out.cup.write(a)),
         Step::Machine(c) => drop(out.machine.write(c)),
         Step::Speed(v) => drop(out.settings.write(SettingsRequest::Speed(v))),
         Step::Confirm => {

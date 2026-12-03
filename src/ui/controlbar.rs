@@ -11,7 +11,7 @@ use super::style::*;
 use super::{UiPointer, UiSlots};
 use crate::roaster::DIAL_KEYS;
 use crate::roaster::{
-    BeanSettling, CameraRig, CameraView, CycleAction, CycleGate, RoastCycle, RoastPhase,
+    BeanSettling, CameraRig, CameraView, CycleAction, CycleGate, DialKeys, RoastCycle, RoastPhase,
     RoasterCommand, RoasterControls, Settings, SettingsRequest,
 };
 use bevy::prelude::*;
@@ -299,6 +299,7 @@ fn update_states(
     gate: Res<CycleGate>,
     hud: Res<RoastHud>,
     rig: Res<CameraRig>,
+    dials: Res<DialKeys>,
     mut last_graph: Local<Option<(bool, bool)>>,
     mut last_phase: Local<Option<RoastPhase>>,
     mut buttons: Query<(&BarAction, &mut ButtonState, &Children)>,
@@ -313,6 +314,7 @@ fn update_states(
         && !settling.is_changed()
         && !settings.is_changed()
         && !gate.is_changed()
+        && !dials.is_changed()
         && *last_graph == Some(graph)
     {
         return;
@@ -329,7 +331,9 @@ fn update_states(
             ButtonState {
                 lit: action.lit_with(&controls, settings.paused),
                 enabled: action.enabled(cycle.phase, settling.0)
-                    && (*action != BarAction::Next || gate.allows_next(cycle.phase)),
+                    && (*action != BarAction::Next || gate.allows_next(cycle.phase))
+                    // The Cupping tray has the arrows: the dials rest.
+                    && (dials.0 || !BarAction::DIALS.contains(action)),
             }
         };
         if *state != want {

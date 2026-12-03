@@ -374,13 +374,13 @@ fn bench() -> Group {
     }
 
     // The cupping tray: six small cups of coffee and two spoons.
-    let (tx, tz) = (3.0, -1.9);
+    let (tx, tz) = (TRAY_X, TRAY_Z);
     g.add(
         "CuppingTray",
         Mat::Stainless,
         bx([tx, top + 0.0075, tz], [0.5, 0.015, 0.22]),
     );
-    let tray_top = top + 0.015;
+    let tray_top = TRAY_TOP;
     let cup = [
         (0.0, 0.0),
         (0.02, 0.0),
@@ -388,8 +388,8 @@ fn bench() -> Group {
         (0.034, 0.05),
         (0.036, 0.056),
     ];
-    for i in 0..6 {
-        let x = tx + (i as f32 - 2.5) * 0.078;
+    for i in 0..TRAY_CUPS {
+        let x = cup_at(i).x;
         g.add(
             "Cup",
             Mat::Cream,
@@ -412,6 +412,18 @@ fn bench() -> Group {
         spoon(Vec3::new(3.02, top, -1.71), -0.15, 0.75),
     );
     g
+}
+
+/// The cupping tray: its centre, its top face and its cups in a row along X.
+pub const TRAY_X: f32 = 3.0;
+pub const TRAY_Z: f32 = -1.9;
+pub const TRAY_TOP: f32 = BENCH_TOP + 0.015;
+pub const TRAY_CUPS: usize = 6;
+
+/// Where cup `i` (0 at the left) stands: the middle of its base.
+pub fn cup_at(i: usize) -> Vec3 {
+    let along = i as f32 - (TRAY_CUPS as f32 - 1.0) / 2.0;
+    Vec3::new(TRAY_X + along * 0.078, TRAY_TOP, TRAY_Z)
 }
 
 /// Retail bag: the mesh is 2.6 tall, centred; scaled to about 0.2 m.

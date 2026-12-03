@@ -1,17 +1,19 @@
 //! The top of the screen as Bevy really lays it out (the headless app, renderer off):
 //! the progress strip, the station tabs under it, and the panels and hint around them.
 
-use super::UiSlots;
 use super::bench::BenchRoot;
+use super::controlbar::BarAction;
+use super::cupping::{CupPanelRoot, scenarios};
 use super::game_panel::{HintBox, PanelRoot};
 use super::progress::{IdleText, StripPanel, idle_message};
 use super::stations::StationTab;
 use crate::game::bench::tests::at_the_bench;
 use crate::game::bench::{BenchDesk, BenchStep};
-use crate::game::{COLOMBIA, GameCommand, GameState};
+use crate::game::{COLOMBIA, CupAction, GameCommand, GameState, Stage};
 use crate::roaster::{
     CameraMode, HeadlessTarget, Station, StationAccess, StationRequest, framing, smoke_app,
 };
+use crate::scenery::extras::cup_at;
 use bevy::prelude::*;
 use bevy::render::render_resource::Extent3d;
 use bevy::ui::UiGlobalTransform;
@@ -198,16 +200,15 @@ fn the_strip_follows_the_game() {
     assert!(tabs.min.y >= strip.max.y);
 }
 
-/// Where the Bench camera draws a world point on a `w` x `h` screen.
-fn on_screen(p: Vec3, w: u32, h: u32) -> Vec2 {
-    let pose = framing(Station::Bench);
-    let view = Transform::from_translation(pose.eye()).looking_at(pose.focus, Vec3::Y);
-    let local = view.to_matrix().inverse().transform_point3(p);
+/// Where a world point lands on a `view`-sized screen through a station's framing.
+fn on_screen(station: Station, p: Vec3, view: Vec2) -> Vec2 {
+    let pose = framing(station);
+    let camera = Transform::from_translation(pose.eye()).looking_at(pose.focus, Vec3::Y);
+    let local = camera.compute_affine().inverse().transform_point3(p);
     let half = (pose.fov / 2.0).tan() * -local.z;
-    let ndc = Vec2::new(local.x / (half * w as f32 / h as f32), local.y / half);
     Vec2::new(
-        (ndc.x + 1.0) / 2.0 * w as f32,
-        (1.0 - ndc.y) / 2.0 * h as f32,
+        view.x / 2.0 + local.x / half * view.y / 2.0,
+        view.y / 2.0 - local.y / half * view.y / 2.0,
     )
 }
 
@@ -242,9 +243,7 @@ fn the_bench_panel_covers_neither_the_chrome_nor_the_scale_and_bags() {
         let (strip, tabs) = strip_and_tabs(&mut app);
         let panel = only::<BenchRoot>(&mut app);
         assert!(panel.height() > 200.0, "shown: {panel:?}");
-        let bottom = app.world().resource::<UiSlots>().bottom_centre;
-        let bar = app.world().get::<Children>(bottom).unwrap()[0];
-        let bar = rect_of(&mut app, bar);
+        let bar = control_bar(&mut app);
         for (name, o) in [("strip", strip), ("tabs", tabs), ("control bar", bar)] {
             assert!(
                 panel.intersect(o).is_empty(),
@@ -265,11 +264,119 @@ fn the_bench_panel_covers_neither_the_chrome_nor_the_scale_and_bags() {
             points.extend([t + Vec3::Y * 0.1, t - Vec3::Y * 0.09]);
         }
         for p in points {
-            let at = on_screen(p, w, h);
+            let at = on_screen(Station::Bench, p, Vec2::new(w as f32, h as f32));
             assert!(
                 at.y > tabs.max.y && at.y < bar.min.y && at.x > 0.0 && at.x < panel.min.x,
                 "at {w}x{h} {p} is drawn at {at}, under the chrome (panel {panel:?})"
             );
+        }
+    }
+}
+
+fn control_bar(app: &mut App) -> Rect {
+    let button = app
+        .world_mut()
+        .query_filtered::<&ChildOf, With<BarAction>>()
+        .iter(app.world())
+        .next()
+        .unwrap()
+        .parent();
+    let bar = app.world().get::<ChildOf>(button).unwrap().parent();
+    rect_of(app, bar)
+}
+
+/// The one child of the entity holding `M`: the panel itself.
+fn panel_in<M: Component>(app: &mut App) -> Rect {
+    let child = app
+        .world_mut()
+        .query_filtered::<&Children, With<M>>()
+        .single(app.world())
+        .unwrap()[0];
+    rect_of(app, child)
+}
+
+fn apart(what: &str, at: (u32, u32), a: (&str, Rect), others: &[(&str, Rect)]) {
+    for (name, o) in others {
+        assert!(
+            a.1.intersect(*o).is_empty(),
+            "{what} at {at:?}: the {} {:?} covers the {name} {o:?}",
+            a.0,
+            a.1
+        );
+    }
+}
+
+/// The cupping panel, before and after the reveal of every kind of roast, stays on the
+/// screen and clear of the strip, tabs, hint, control bar, the other panel and the cups.
+#[test]
+fn the_cupping_panel_fits_every_roast() {
+    for size @ (w, h) in [(1280, 720), (1920, 1080)] {
+        let view = Vec2::new(w as f32, h as f32);
+        let mut app = app_at(w, h);
+        for scenario in scenarios() {
+            app.world_mut().insert_resource(scenario.poured());
+            app.world_mut()
+                .write_message(StationRequest(CameraMode::Station(Station::Cupping)));
+            for _ in 0..30 {
+                app.update();
+            }
+            // A closed station asked for: its hint is up too.
+            app.world_mut()
+                .write_message(StationRequest(CameraMode::Station(Station::Bench)));
+            for revealed in [false, true] {
+                if revealed {
+                    app.world_mut()
+                        .write_message(StationRequest(CameraMode::Station(Station::Cupping)));
+                    for _ in 0..30 {
+                        app.update();
+                    }
+                    app.world_mut().write_message(CupAction::Confirm);
+                    app.world_mut().write_message(CupAction::Confirm);
+                    for _ in 0..5 {
+                        app.update();
+                    }
+                    assert_eq!(app.world().resource::<GameState>().stage(), Stage::Result);
+                } else {
+                    for _ in 0..30 {
+                        app.update();
+                    }
+                }
+                let what = format!("{} revealed={revealed}", scenario.name);
+                let panel = panel_in::<CupPanelRoot>(&mut app);
+                let (strip, tabs) = strip_and_tabs(&mut app);
+                let bar = control_bar(&mut app);
+                assert!(panel.height() > 100.0, "{what}: shown");
+                assert!(
+                    panel.min.x >= 0.0 && panel.max.x <= view.x && panel.max.y <= view.y,
+                    "{what} at {size:?}: off screen {panel:?}"
+                );
+                let hint = only::<HintBox>(&mut app);
+                let mut others = vec![("strip", strip), ("tabs", tabs), ("control bar", bar)];
+                if hint.height() > 0.0 {
+                    others.push(("hint", hint));
+                }
+                if revealed {
+                    // The result card moves to the left.
+                    let result = panel_in::<PanelRoot>(&mut app);
+                    assert!(result.max.x < view.x / 2.0, "{result:?}");
+                    apart(&what, size, ("result card", result), &others[..3]);
+                    others.push(("result card", result));
+                }
+                apart(&what, size, ("cupping panel", panel), &others);
+                for cup in 0..6 {
+                    for dy in [0.0, 0.056] {
+                        let p = on_screen(Station::Cupping, cup_at(cup) + Vec3::Y * dy, view);
+                        assert!(
+                            !panel.contains(p),
+                            "{what}: cup {cup} at {p} under {panel:?}"
+                        );
+                    }
+                }
+            }
+            app.world_mut().write_message(GameCommand::Quit);
+            for _ in 0..30 {
+                app.update();
+            }
         }
     }
 }
