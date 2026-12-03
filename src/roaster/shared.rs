@@ -143,6 +143,12 @@ pub fn reset_physics_stats() {
     PHYS_NANOS.store(0, Ordering::Relaxed);
 }
 
+/// Where a station's own keys are taken before anyone else reads them (the Buy
+/// station's arrows and Enter): after the camera has seen the keyboard, before the
+/// machine and the roast cycle do. Systems here may `clear_just_pressed`.
+#[derive(bevy::prelude::SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ClaimKeys;
+
 #[cfg(test)]
 mod tests {
     use super::*;

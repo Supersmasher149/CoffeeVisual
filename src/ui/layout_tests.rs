@@ -93,6 +93,10 @@ fn the_station_tabs_sit_clear_under_the_strip() {
     }
 }
 
+fn tabs_of(app: &mut App) -> Rect {
+    strip_and_tabs(app).1
+}
+
 fn only<M: Component>(app: &mut App) -> Rect {
     let e = app
         .world_mut()
@@ -117,9 +121,46 @@ fn the_game_panel_and_hint_cover_neither_strip_nor_tabs() {
             app.update();
         }
         let (strip, tabs) = strip_and_tabs(&mut app);
-        let panel = only::<PanelRoot>(&mut app);
+        let panel = only::<super::buy::BuyRoot>(&mut app);
         let hint = only::<HintBox>(&mut app);
         assert!(panel.height() > 100.0 && hint.height() > 10.0, "shown");
+        // The lot cards stay clear of the control bar and inside the screen.
+        let bar = only::<super::controlbar::BarPanel>(&mut app);
+        assert!(
+            panel.intersect(bar).is_empty(),
+            "{panel:?} {bar:?} at {w}x{h}"
+        );
+        assert!(panel.max.x <= w as f32 && panel.max.y <= h as f32 - 60.0);
+        // The carry cue sits above the bar and below the tabs.
+        app.world_mut()
+            .write_message(StationRequest(CameraMode::Station(Station::Buy)));
+        for _ in 0..30 {
+            app.update();
+        }
+        app.world_mut()
+            .write_message(crate::game::BuyInput::Buy(None));
+        for _ in 0..3 {
+            app.update();
+        }
+        let cue = only::<super::buy::CarryCue>(&mut app);
+        let cue_panel = app
+            .world_mut()
+            .query_filtered::<&Children, With<super::buy::CarryCue>>()
+            .single(app.world())
+            .unwrap()[0];
+        let cue_panel = rect_of(&mut app, cue_panel);
+        assert!(cue.height() > 30.0);
+        for (other, o) in [("bar", bar), ("cards", panel), ("tabs", tabs_of(&mut app))] {
+            assert!(
+                cue_panel.intersect(o).is_empty(),
+                "at {w}x{h} the cue {cue_panel:?} covers the {other} {o:?}"
+            );
+        }
+        // The roast panel with a loaded batch, at Roast.
+        for _ in 0..40 {
+            app.update();
+        }
+        let panel = only::<PanelRoot>(&mut app);
         for (name, r) in [("panel", panel), ("hint", hint)] {
             for (other, o) in [("strip", strip), ("tabs", tabs)] {
                 assert!(

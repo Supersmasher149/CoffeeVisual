@@ -22,7 +22,8 @@ pub const HELP: [(&str, &[(&str, &str)]); 5] = [
             ("Tab", "next station"),
             ("P", "Photo mode (free camera)"),
             ("Any key", "skips a fly-over"),
-            ("Enter", "at the Bench: weigh, bag, done"),
+            ("← →", "Buy: pick a coffee (or click it)"),
+            ("Enter", "buy · at the Bench: confirm"),
         ],
     ),
     (
@@ -308,6 +309,7 @@ mod tests {
             "G",
             "Click",
             "1-5",
+            "← →",
             "Tab",
             "P",
             "Z",

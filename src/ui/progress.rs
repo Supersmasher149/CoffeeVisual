@@ -9,7 +9,8 @@ use super::UiSlots;
 use super::style::*;
 use crate::game::{GameState, Stage};
 use crate::roaster::{
-    RoastCycle, RoastEnd, RoastPhase, RoasterControls, Settings, format_clock, speed_label,
+    CameraMode, CameraRig, RoastCycle, RoastEnd, RoastPhase, RoasterControls, Settings, Station,
+    format_clock, speed_label,
 };
 use bevy::prelude::*;
 
@@ -499,11 +500,23 @@ fn update_strip(
     }
 }
 
-fn update_idle(game: Res<GameState>, mut idle: Query<&mut Text, With<IdleText>>) {
-    if !game.is_changed() {
+fn update_idle(
+    game: Res<GameState>,
+    rig: Res<CameraRig>,
+    mut at_buy: Local<bool>,
+    mut idle: Query<&mut Text, With<IdleText>>,
+) {
+    let buying = rig.shown() == CameraMode::Station(Station::Buy);
+    if !game.is_changed() && *at_buy == buying {
         return;
     }
-    let want = idle_message(&game);
+    *at_buy = buying;
+    // At Buy, Enter buys: it does not start the batch already loaded.
+    let want = if buying && game.playing() && game.stage() == Stage::Roast {
+        "Next: pick a coffee at Buy"
+    } else {
+        idle_message(&game)
+    };
     for mut t in &mut idle {
         if t.0 != want {
             want.clone_into(&mut t.0);

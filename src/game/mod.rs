@@ -5,6 +5,8 @@
 //! - `thermal.rs`: [`ThermalModel`], [`Recipe`] and the recorded curve.
 //! - `bench.rs`: the Bench station's steps (weigh, bag, done), the scale's count-up, the
 //!   weight-loss verdict and the filled bags on the bench (slice task 9).
+//! - `buy.rs`: the Buy station: lot cards, which sacks are which lot, picking and the
+//!   carry-to-hopper cue (slice task 8).
 //! - `brief.rs`: [`Brief`] and the slice's one fixed brief.
 //! - `quality.rs`: `roast_quality` (components, defects, the 0.6 cap), `cup_score`, tasting
 //!   notes and the advice line.
@@ -15,6 +17,7 @@
 
 pub mod bench;
 pub mod brief;
+pub mod buy;
 pub mod lot;
 mod plugin;
 #[allow(dead_code)] // some readings are for the station tasks
@@ -28,6 +31,8 @@ mod walk;
 
 #[allow(unused_imports)] // for the station tasks
 pub use brief::{Brief, SLICE_BRIEF};
+pub use buy::{BuyInput, BuyScreen};
+#[allow(unused_imports)] // for the station tasks
 pub use lot::{BRAZIL, COLOMBIA, Lot};
 pub use plugin::GamePlugin;
 #[allow(unused_imports)] // for the station tasks

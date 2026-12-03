@@ -249,7 +249,7 @@ impl Plugin for CyclePlugin {
                 Update,
                 (
                     apply_settings,
-                    cycle_keys,
+                    cycle_keys.after(crate::roaster::ClaimKeys),
                     time_keys,
                     drive_cycle.after(apply_commands).in_set(CycleDrive),
                     animate_beans.after(drive_rotors),

@@ -1,15 +1,17 @@
 //! PLACEHOLDER game UI (slice task 7): a Play button, one small panel with confirm
 //! buttons that walk the loop, and the hint that says why a station is closed. The
-//! Buy and Cupping stations and the result card (slice tasks 8, 10, 11) replace the
-//! panel; Play and the hint stay. The Bench station is `bench.rs`.
+//! Cupping station and the result card (slice tasks 10 and 11) replace the panel;
+//! Play and the hint stay. Choosing a lot is the Buy station's (`buy.rs`), the Bench
+//! station is `bench.rs`.
 //!
 //! No rules here: the panel is [`panel_model`] of the [`GameState`], and every button
 //! sends a [`GameCommand`].
 
+use super::buy;
 use super::hud::RoastHud;
 use super::style::*;
 use super::{UiPointer, UiSlots};
-use crate::game::{BAG_GRAMS, BRAZIL, COLOMBIA, GameCommand, GameState, RoastStep, Stage};
+use crate::game::{BAG_GRAMS, GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{CameraMode, CameraRig, RoastPhase, Station, StationRequest};
 use bevy::prelude::*;
 
@@ -31,9 +33,10 @@ pub struct PanelModel {
     pub buttons: Vec<(String, GameCommand)>,
 }
 
-/// The placeholder panel for this point of the game; none in the demo.
+/// The placeholder panel for this point of the game; none in the demo, nor while
+/// choosing a lot (the Buy station's cards, `buy.rs`).
 pub fn panel_model(game: &GameState) -> Option<PanelModel> {
-    if !game.playing() {
+    if !game.playing() || game.stage() == Stage::ChooseLot {
         return None;
     }
     let mut lines = Vec::new();
@@ -41,20 +44,7 @@ pub fn panel_model(game: &GameState) -> Option<PanelModel> {
     let batch = game.batch();
     let number = batch.map_or(0, |b| b.number);
     let (title, replaced_by) = match game.stage() {
-        Stage::ChooseLot => {
-            lines.push("Pick the green coffee for one 12 kg batch.".to_owned());
-            for lot in [COLOMBIA, BRAZIL] {
-                lines.push(format!(
-                    "{} ({:.0} points): {}",
-                    lot.origin, lot.green_score, lot.description
-                ));
-                buttons.push((
-                    format!("Buy {} ${:.0}/kg", lot.origin, lot.price_per_kg),
-                    GameCommand::ChooseLot(lot),
-                ));
-            }
-            ("Choose a lot".to_owned(), "Buy station")
-        }
+        Stage::ChooseLot => return None,
         Stage::Roast => {
             let origin = batch.map_or("", |b| b.lot.origin);
             lines.push(match game.step() {
@@ -245,17 +235,23 @@ fn spawn(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>, rig: Re
     ));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rebuild(
     mut commands: Commands,
     game: Res<GameState>,
+    rig: Res<CameraRig>,
+    mut at_buy: Local<bool>,
     font: Res<UiFont>,
     root: Query<Entity, With<PanelRoot>>,
     mut play: Query<&mut Node, With<PlayButton>>,
     mut shown: Local<Option<PanelModel>>,
 ) {
-    if !game.is_changed() {
+    // At Buy the lot cards stand where this panel would.
+    let buying = matches!(buy::view(&game, rig.shown()), buy::View::Cards { .. });
+    if !game.is_changed() && *at_buy == buying {
         return;
     }
+    *at_buy = buying;
     // Some stages have panels of their own, so Play goes by the game, not the panel.
     for mut node in &mut play {
         let display = if game.playing() {
@@ -267,7 +263,24 @@ fn rebuild(
             node.display = display;
         }
     }
-    let want = panel_model(&game);
+    let want = panel_model(&game).filter(|_| !buying);
+            Display::None
+        } else {
+            Display::Flex
+        };
+    *at_buy = buying;
+    // Some stages have panels of their own, so Play goes by the game, not the panel.
+    for mut node in &mut play {
+        let display = if game.playing() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    let want = panel_model(&game).filter(|_| !buying);
     if *shown == want {
         return;
     }
@@ -395,6 +408,7 @@ fn station_of(mode: CameraMode) -> Option<Station> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::BRAZIL;
     use GameCommand::*;
 
     #[test]
@@ -416,7 +430,7 @@ mod tests {
             assert_eq!(m.replaced_by.is_empty(), roast);
             m
         };
-        assert_eq!(check(&game).buttons.len(), 2);
+        assert_eq!(panel_model(&game), None, "the Buy station's cards instead");
         game.apply(ChooseLot(BRAZIL)).unwrap();
         assert!(check(&game).title.contains("Brazil"));
         assert!(

@@ -11,6 +11,7 @@
 //! - bottom right: the FPS counter (`F3`)
 //! - the game's Play button, placeholder panel and closed-station hint
 //!   (`game_panel.rs`); the Bench stage's panel in the same place (`bench.rs`)
+//! - right, under the progress strip, at Buy: the lot cards (`buy.rs`)
 //!
 //! # Adding a panel or button (for example a settings pop-up)
 //!
@@ -33,9 +34,12 @@
 mod bench;
 #[cfg(test)]
 pub use bench::{BenchButton, BenchInput, BenchTrack};
+pub mod buy;
 mod controlbar;
 mod game_panel;
 mod help;
+#[cfg(test)]
+pub use buy::BuyButton;
 #[cfg(test)]
 pub use game_panel::GameButton;
 mod hud;
@@ -93,6 +97,7 @@ impl Plugin for UiPlugin {
                 game_panel::GamePanelPlugin,
                 bench::BenchUiPlugin,
                 hud::HudPlugin,
+                buy::BuyPlugin,
             ))
             .add_systems(Startup, spawn_root)
             .add_systems(PreUpdate, track_pointer.after(PickingSystems::Hover))

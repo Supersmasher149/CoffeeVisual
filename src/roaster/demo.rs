@@ -5,6 +5,7 @@
 //! environment variable `COFFEEVISUAL_SHOTS=<dir>` makes the app save a
 //! screenshot of each standard view into `<dir>` and exit.
 
+use super::shared::ClaimKeys;
 use super::{look, station};
 use bevy::camera::RenderTarget;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
@@ -106,6 +107,10 @@ impl Plugin for DemoPlugin {
                     run_shots,
                 )
                     .chain(),
+            )
+            .configure_sets(
+                Update,
+                ClaimKeys.after(station::station_input).before(station::fly),
             )
             .add_systems(Update, look::stop_env_generation);
         station::add(app);
