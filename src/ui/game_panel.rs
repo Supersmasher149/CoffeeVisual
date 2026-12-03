@@ -72,16 +72,16 @@ pub fn hint_for(game: &GameState, station: Station) -> Option<String> {
 struct PlayButton;
 
 /// Where a side panel (`M`) sits: below the progress strip, on the right or, while
-/// the roast graph has that side, on the left.
+/// the roast graph or the Room's day summary has that side, on the left.
 pub(super) fn dodge_hud<M: Component>(
     mut commands: Commands,
     hud: Res<RoastHud>,
     rig: Res<CameraRig>,
+    game: Res<GameState>,
     slots: Res<UiSlots>,
     mut root: Query<(Entity, &mut Node, &ChildOf), With<M>>,
 ) {
-    // The roast graph takes the right.
-    let aside = hud.visible(rig.shown(), false);
+    let aside = right_taken(&hud, &rig, &game);
     for (entity, mut node, parent) in &mut root {
         let slot = if aside {
             slots.top_left
@@ -93,6 +93,11 @@ pub(super) fn dodge_hud<M: Component>(
             *node = panel_place(aside);
         }
     }
+}
+
+/// Whether the roast graph or the day summary has the right of the screen.
+pub(super) fn right_taken(hud: &RoastHud, rig: &CameraRig, game: &GameState) -> bool {
+    hud.visible(rig.shown(), false) || super::room::has_the_right(game, rig.shown())
 }
 
 pub(super) fn panel_place(aside: bool) -> Node {
@@ -277,7 +282,7 @@ fn clicks(
     }
 }
 
-/// A closed station says why when its tab is under the pointer, or for a few seconds
+/// A closed station says why when its tab, or its object in the Room, is under the pointer, or for a few seconds
 /// after its key (or a request) was refused.
 #[allow(clippy::too_many_arguments)]
 fn show_hint(
@@ -286,6 +291,7 @@ fn show_hint(
     game: Res<GameState>,
     mut requests: MessageReader<StationRequest>,
     tabs: Query<(&super::stations::StationTab, &Interaction)>,
+    room: Res<super::room::RoomHover>,
     mut boxes: Query<&mut Node, With<HintBox>>,
     mut texts: Query<&mut Text, With<HintText>>,
     mut recent: Local<Option<(Station, f32)>>,
@@ -303,7 +309,8 @@ fn show_hint(
     let hovered = tabs
         .iter()
         .filter(|(_, i)| **i != Interaction::None)
-        .find_map(|(t, _)| station_of(t.0));
+        .find_map(|(t, _)| station_of(t.0))
+        .or(room.0);
     // The hint goes when its time is up or the station opens.
     let lasting = recent.filter(|(_, left)| *left > 0.0).map(|(s, _)| s);
     let want = hovered

@@ -16,6 +16,7 @@ pub(crate) mod bench_station;
 pub(crate) mod extras;
 mod geom;
 mod pallet;
+pub(crate) mod places;
 pub(crate) mod props;
 pub(crate) mod room;
 mod sack;
@@ -38,7 +39,7 @@ impl Plugin for ScenePlugin {
             std::env::var("COFFEEVISUAL_SCENERY").ok().as_deref(),
         )))
         .add_message::<SceneryRequest>()
-        .add_plugins(bench_station::BenchScenePlugin)
+        .add_plugins((bench_station::BenchScenePlugin, places::PlacesPlugin))
         .add_systems(
             Update,
             (

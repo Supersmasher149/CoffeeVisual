@@ -8,6 +8,7 @@
 //! one or resets a running roast by surprise.
 
 use super::bench::BenchDesk;
+use super::day::DayLog;
 use super::state::{Effect, GameCommand, GameState};
 use crate::roaster::{
     CameraMode, CameraRig, CurrentLot, CycleAction, CycleDrive, CycleGate, RoastCycle,
@@ -22,6 +23,7 @@ impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameState>()
             .init_resource::<BenchDesk>()
+            .init_resource::<DayLog>()
             .add_message::<GameCommand>()
             .add_systems(
                 Update,
@@ -41,6 +43,7 @@ struct World<'w> {
     lot: ResMut<'w, CurrentLot>,
     gate: ResMut<'w, CycleGate>,
     access: ResMut<'w, StationAccess>,
+    day: ResMut<'w, DayLog>,
     cycle_out: MessageWriter<'w, CycleAction>,
     camera_out: MessageWriter<'w, StationRequest>,
 }
@@ -49,6 +52,9 @@ impl World<'_> {
     /// Closes and opens stations and Start to match the game, then moves the camera:
     /// in that order, so the request is never refused by the old gates.
     fn carry_out(&mut self, game: &GameState, effect: Effect) {
+        if let Some(entry) = effect.log {
+            self.day.add(entry);
+        }
         if let Some(lot) = effect.lot {
             self.lot.set_if_neq(CurrentLot(lot));
         }

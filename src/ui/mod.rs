@@ -16,6 +16,8 @@
 //!   (`cupping/`)
 //! - after the cupping, the result card in the middle of the Cupping view, or a small
 //!   card on the right elsewhere (`result/`)
+//! - at the Room station while playing: the day summary on the right (the panels above
+//!   move to the left there) and a sign over each object (`room/`)
 //!
 //! # Adding a panel or button (for example a settings pop-up)
 //!
@@ -54,6 +56,9 @@ mod progress;
 mod result;
 #[cfg(test)]
 pub use result::ResultButton;
+mod room;
+#[cfg(test)]
+pub use room::{DayPanel, END_DAY_KEY, RoomButton, RoomHover, RoomPointer, RoomSign, RoomTrack};
 mod settings;
 mod stations;
 pub mod style;
@@ -110,6 +115,7 @@ impl Plugin for UiPlugin {
                 buy::BuyPlugin,
                 cupping::CuppingPlugin,
                 result::ResultPlugin,
+                room::RoomPlugin,
             ))
             .add_systems(Startup, spawn_root)
             .add_systems(PreUpdate, track_pointer.after(PickingSystems::Hover))

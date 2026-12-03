@@ -14,7 +14,7 @@ pub struct HelpOpen(pub bool);
 
 /// Every key and mouse action, grouped. The panel is built from this, and a test
 /// checks it against the real bindings.
-pub const HELP: [(&str, &[(&str, &str)]); 7] = [
+pub const HELP: [(&str, &[(&str, &str)]); 8] = [
     (
         "Stations",
         &[
@@ -78,6 +78,13 @@ pub const HELP: [(&str, &[(&str, &str)]); 7] = [
         "Result card (in the game)",
         &[("Enter", "roast the same lot again"), ("O", "change lot")],
     ),
+    (
+        "Room (in the game)",
+        &[
+            ("Click", "an object or its sign: go there"),
+            ("E", "end the day (press again to confirm)"),
+        ],
+    ),
 ];
 
 /// Whether the "H  Help" hint (top left) is showing; on by default. The `H` key works
@@ -92,7 +99,7 @@ impl Default for ShowHelpHint {
 }
 
 #[derive(Component)]
-struct HelpBackdrop;
+pub(super) struct HelpBackdrop;
 #[derive(Component)]
 struct HelpHint;
 
@@ -178,14 +185,15 @@ fn spawn_help(
             ChildOf(panel_id),
         ))
         .id();
-    // Two columns: Stations, Photo camera, Cupping, Display; Machine, Roast, Result.
-    let layout: [&[usize]; 2] = [&[0, 1, 5, 4], &[2, 3, 6]];
+    // Two columns: Stations, Photo camera, Cupping, Result, Room; Machine, Roast,
+    // Display.
+    let layout: [&[usize]; 2] = [&[0, 1, 5, 6, 7], &[2, 3, 4]];
     for col in layout {
         let column = commands
             .spawn((
                 Node {
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(14.0),
+                    row_gap: Val::Px(9.0),
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -199,7 +207,7 @@ fn spawn_help(
                 .spawn((
                     Node {
                         flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(5.0),
+                        row_gap: Val::Px(4.0),
                         ..default()
                     },
                     Pickable::IGNORE,
@@ -355,7 +363,8 @@ mod tests {
                 "Roast",
                 "Display",
                 "Cupping (in the game)",
-                "Result card (in the game)"
+                "Result card (in the game)",
+                "Room (in the game)"
             ]
         );
     }
@@ -388,6 +397,12 @@ mod tests {
     fn the_result_card_key_matches_the_binding() {
         assert_eq!(crate::ui::result::CHANGE_LOT_KEY, KeyCode::KeyO);
         assert!(keys().contains(&"O"));
+    }
+
+    #[test]
+    fn the_end_day_key_matches_the_binding() {
+        assert_eq!(crate::ui::room::END_DAY_KEY, KeyCode::KeyE);
+        assert!(keys().contains(&"E"));
     }
 
     #[test]

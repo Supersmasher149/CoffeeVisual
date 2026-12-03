@@ -31,6 +31,8 @@ At the **Cupping** tray your batch is poured beside a cup roasted to the target 
 
 The **result card** sums up the batch: one thing to change next time, in large type, then the cup score and the four parts of the roast quality, the roast curve with first crack and any defect marked, development, weight in, out and lost, bags, tasting notes and how the roast ended, with your last score for the same lot beside the new one. **Roast again** (`Enter`) loads the same lot on a clean machine; **Change lot** (`O`) goes back to Buy. The card takes keys after about a second, so an `Enter` still being pressed from the cups cannot skip it.
 
+The **Room** view (`5`, open at any stage) has the day summary: every batch cupped or thrown out this session, with its score, weights, bags and main defect, and the day's totals. Point at the sacks, roaster, bench or cupping tray (or their signs) and click to go there; **Back** returns you to where you were; **End day** (`E`, twice) clears the list. Nothing is saved.
+
 - Aborting (`Esc`) while preheating keeps the beans; aborting or hitting the emergency stop while the beans roast throws that batch out and reloads the lot.
 - After the drop the roast is yours: aborting the cooling just sends it to the bench.
 - A roast that gets too hot or runs 20 minutes is dropped for you and kept.
@@ -60,6 +62,7 @@ The control bar along the bottom has a button for every key below, and the strip
 | `Right` `Left` | Airflow up / down by 5% |
 | `Left` `Right`, `Enter` or click | At the Cupping station in the game: choose a cup, then reveal the score (the arrows leave gas and airflow alone there) |
 | `Enter`, `O` (on the result card) | Roast the same lot again, or change lot |
+| Click, `E` (at the Room in the game) | Fly to the object or sign clicked; end the day (press again to confirm) |
 | `.` | Pause / resume the roast clock |
 | `M` | Show or hide the roast graph: bean and air temperature and rate of rise against a target, warnings and development (at the Roast station, or on demand in Photo mode) |
 | `[` `]` | Slower / faster game speed (1x, 3x, 6x, 12x) |

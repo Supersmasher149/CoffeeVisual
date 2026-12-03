@@ -225,7 +225,7 @@ fn roast_to_bench(app: &mut App) {
     until(app, "the roast", |a| phase(a) == RoastPhase::Roast);
     assert_eq!(open(app), [Roast, Room]);
     until(app, "the drop", |a| game(a).step() == RoastStep::Cooling);
-    assert_eq!(open(app), [Room]);
+    assert_eq!(open(app), [Roast, Room]);
     send(app, StationRequest(at(Bench)));
     assert_ne!(camera(app), at(Bench), "Bench is closed while cooling");
     until(app, "the bench", |a| game(a).stage() == Stage::Bench);
@@ -843,3 +843,6 @@ fn the_card_keys_headless() {
     tap(&mut app, KeyCode::KeyO);
     assert_eq!(game(&app).stage(), Stage::ChooseLot);
 }
+
+#[path = "walk_room.rs"]
+mod room;

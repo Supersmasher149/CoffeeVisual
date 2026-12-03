@@ -5,14 +5,19 @@ use super::bench::BenchRoot;
 use super::controlbar::BarAction;
 use super::cupping::CupPanelRoot;
 use super::game_panel::{HintBox, PanelRoot};
+use super::help::{HelpBackdrop, HelpOpen};
 use super::progress::{IdleText, StripPanel, idle_message};
 use super::result::{AwayRoot, CardRoot};
+use super::room::{DayPanel, RoomSign};
 use super::stations::StationTab;
 use crate::game::bench::tests::at_the_bench;
 use crate::game::bench::{BenchDesk, BenchStep};
+use crate::game::day::{DayEntry, DayLog, EndDay, Outcome};
 use crate::game::quality::{Defect, DefectKind};
+use crate::game::room::PLACES;
 use crate::game::scenarios::scenarios;
-use crate::game::{COLOMBIA, CupAction, GameCommand, GameState, Stage};
+use crate::game::state::tests::{Rig, rigs};
+use crate::game::{Bags, COLOMBIA, CupAction, GameCommand, GameState, Stage};
 use crate::roaster::{
     CameraMode, HeadlessTarget, Station, StationAccess, StationRequest, framing, smoke_app,
 };
@@ -205,14 +210,7 @@ fn the_strip_follows_the_game() {
 
 /// Where a world point lands on a `view`-sized screen through a station's framing.
 fn on_screen(station: Station, p: Vec3, view: Vec2) -> Vec2 {
-    let pose = framing(station);
-    let camera = Transform::from_translation(pose.eye()).looking_at(pose.focus, Vec3::Y);
-    let local = camera.compute_affine().inverse().transform_point3(p);
-    let half = (pose.fov / 2.0).tan() * -local.z;
-    Vec2::new(
-        view.x / 2.0 + local.x / half * view.y / 2.0,
-        view.y / 2.0 - local.y / half * view.y / 2.0,
-    )
+    framing(station).on_screen(p, view)
 }
 
 #[test]
@@ -351,7 +349,7 @@ fn texts_fit(app: &mut App, root: Entity, card: Rect, what: &str) {
             found.push((t, rect_of(app, e)));
         }
     }
-    assert!(found.len() > 4, "{what}: {found:?}");
+    assert!(found.len() > 3, "{what}: {found:?}");
     let slack = card.inflate(0.5);
     for (i, (t, r)) in found.iter().enumerate() {
         assert!(
@@ -454,6 +452,7 @@ fn card_fits(app: &mut App, size @ (w, h): (u32, u32), what: &str) {
         .single(app.world())
         .unwrap();
     texts_fit(app, root, card, what);
+    // Away from the tray: on the left at the Room (the day summary has the right).
     go(app, Station::Room);
     assert!(!bar_hidden(app), "{what}: the bar is back at Room");
     let small = panel_in::<AwayRoot>(app);
@@ -461,7 +460,7 @@ fn card_fits(app: &mut App, size @ (w, h): (u32, u32), what: &str) {
     let (strip, tabs) = strip_and_tabs(app);
     assert!(small.height() > 100.0, "{what}: the small card");
     assert!(
-        small.max.x <= view.x && small.min.x > view.x / 2.0,
+        small.min.x >= 0.0 && small.max.x < view.x / 2.0,
         "{small:?}"
     );
     apart(
@@ -548,5 +547,165 @@ fn the_wordiest_result_card_fits() {
         });
         go(&mut app, Station::Roast);
         card_fits(&mut app, size, "wordiest");
+    }
+}
+
+/// Puts the game and its roast where this rig has them, and the camera at the Room.
+fn set_game(app: &mut App, rig: Rig) {
+    *app.world_mut().resource_mut::<StationAccess>() = crate::game::plugin::access(&rig.game);
+    app.world_mut().insert_resource(rig.game);
+    app.world_mut().insert_resource(rig.cycle);
+    frames(app, 2);
+    go(app, Station::Room);
+}
+
+fn wordy(n: usize) -> Vec<DayEntry> {
+    (0..n)
+        .map(|i| DayEntry {
+            lot: "Colombia",
+            green_kg: 12.0,
+            outcome: if i % 4 == 3 {
+                Outcome::Scrapped
+            } else {
+                Outcome::Cupped {
+                    roasted_kg: 10.73,
+                    bags: Bags::from_kg(10.73),
+                    score: 88.8,
+                    defect: Some(DefectKind::Underdeveloped),
+                }
+            },
+        })
+        .collect()
+}
+
+/// The Room at every point of the game with no, one and many batches: the day summary,
+/// the panel moved to its left, the signs and the hint cover nothing and each other.
+#[test]
+fn the_day_summary_fits_at_every_point_of_the_game() {
+    for size @ (w, h) in [(1280, 720), (1920, 1080)] {
+        let mut app = app_at(w, h);
+        app.world_mut().write_message(GameCommand::Play);
+        frames(&mut app, 3);
+        go(&mut app, Station::Room);
+        go(&mut app, Station::Room);
+        for (point, rig) in rigs() {
+            if !rig.game.playing() {
+                continue;
+            }
+            let want = (rig.game.stage(), rig.game.step());
+            set_game(&mut app, rig);
+            for n in [0, 1, 40] {
+                let mut log = DayLog::default();
+                wordy(n).into_iter().for_each(|e| log.add(e));
+                for ask in [false, true] {
+                    app.world_mut().insert_resource(log.clone());
+                    app.world_mut().insert_resource(EndDay::default());
+                    if ask {
+                        app.world_mut()
+                            .write_message(crate::game::RoomInput::EndDay);
+                    }
+                    frames(&mut app, 8);
+                    let what = format!("{point}, {n} batches, asked: {ask}");
+                    room_fits(&mut app, size, &what);
+                    let game = app.world().resource::<GameState>();
+                    assert_eq!((game.stage(), game.step()), want, "{what}");
+                }
+            }
+        }
+        // A closed place hovered: its hint too.
+        app.world_mut()
+            .write_message(crate::game::RoomInput::Hover(Some(Station::Cupping)));
+        frames(&mut app, 8);
+        room_fits(&mut app, size, "hover");
+    }
+}
+
+fn room_fits(app: &mut App, size @ (w, h): (u32, u32), what: &str) {
+    let what = &format!("{what} at {w}x{h}");
+    let (strip, tabs) = strip_and_tabs(app);
+    let root = app
+        .world_mut()
+        .query_filtered::<Entity, With<DayPanel>>()
+        .single(app.world())
+        .unwrap();
+    let day = panel_in::<DayPanel>(app);
+    texts_fit(app, root, day, what);
+    let mut parts = vec![
+        ("strip", strip),
+        ("tabs", tabs),
+        ("bar", control_bar(app)),
+        ("fps", fps_rect(app)),
+        ("hint", only::<HintBox>(app)),
+        ("day summary", day),
+    ];
+    // Whatever other panel is up, moved to the left.
+    parts.extend(left_panels(app));
+    let signs: Vec<(Station, Entity)> = app
+        .world_mut()
+        .query::<(Entity, &RoomSign)>()
+        .iter(app.world())
+        .map(|(e, s)| (s.0, e))
+        .collect();
+    assert_eq!(signs.len(), PLACES.len());
+    for (s, e) in signs {
+        parts.push((s.name(), rect_of(app, e)));
+        assert!(parts.last().unwrap().1.width() > 40.0, "{what}: {s:?}");
+    }
+    let screen = Rect::new(0.0, 0.0, w as f32, h as f32);
+    for (i, (name, r)) in parts.iter().enumerate() {
+        if r.is_empty() {
+            continue;
+        }
+        assert!(
+            screen.contains(r.min) && screen.contains(r.max),
+            "{what}: {name} {r:?} is off screen"
+        );
+        apart(what, size, (name, *r), &parts[i + 1..]);
+    }
+    // The objects are drawn clear of the day summary, and inside the chrome.
+    let view = Vec2::new(w as f32, h as f32);
+    for p in crate::roaster::station::subjects(Station::Room) {
+        let at = on_screen(Station::Room, p, view);
+        assert!(
+            at.y > tabs.max.y && at.y < h as f32 - 150.0 && at.x > 0.0 && at.x < day.min.x,
+            "{what}: {p} is drawn at {at}"
+        );
+    }
+}
+
+fn left_panels(app: &mut App) -> Vec<(&'static str, Rect)> {
+    let mut out = Vec::new();
+    fn add<M: Component>(app: &mut App, name: &'static str, out: &mut Vec<(&'static str, Rect)>) {
+        let roots: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, With<M>>()
+            .iter(app.world())
+            .collect();
+        for e in roots {
+            let r = rect_of(app, e);
+            if r.width() > 1.0 && r.height() > 1.0 {
+                out.push((name, r));
+            }
+        }
+    }
+    add::<PanelRoot>(app, "game panel", &mut out);
+    add::<BenchRoot>(app, "bench panel", &mut out);
+    add::<CupPanelRoot>(app, "cupping panel", &mut out);
+    add::<AwayRoot>(app, "result panel", &mut out);
+    add::<super::buy::BuyRoot>(app, "buy panel", &mut out);
+    out
+}
+
+#[test]
+fn the_help_panel_fits() {
+    for (w, h) in [(1280, 720), (1920, 1080)] {
+        let mut app = app_at(w, h);
+        app.world_mut().resource_mut::<HelpOpen>().0 = true;
+        frames(&mut app, 5);
+        let r = panel_in::<HelpBackdrop>(&mut app);
+        assert!(
+            r.min.y >= 0.0 && r.max.y <= h as f32 && r.height() > 100.0,
+            "{r:?} at {w}x{h}"
+        );
     }
 }

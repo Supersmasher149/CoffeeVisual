@@ -3,11 +3,18 @@
 //! Pair with `COFFEEVISUAL_SIZE=1920x1080`. Each step waits until the game reaches the
 //! state named, lets the camera land and the picture settle, and prints a `GAME_TOUR`
 //! line.
+//!
+//! `COFFEEVISUAL_ROOM_SHOTS=<dir>` (with `COFFEEVISUAL_HEADLESS=1`) plays the Room station
+//! instead: the day summary with no, one and many batches, every object hovered, End day
+//! refused, asked and done.
 
 use super::bench::{BenchDesk, BenchStep, STACK_MAX};
 use super::buy::BuyInput;
 use super::cupping::CupAction;
+use super::day::{CONFIRM_AFTER, CONFIRM_WITHIN, DayLog};
+use super::lot::{BRAZIL, COLOMBIA, Lot};
 use super::result::{CardGate, ResultAction};
+use super::room::RoomInput;
 use super::state::{GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{
     BeanSettling, CameraMode, CameraRig, CycleAction, HeadlessTarget, RoastCycle, RoastPhase,
@@ -24,12 +31,17 @@ enum Step {
     Cycle(CycleAction),
     Station(Station),
     Cup(CupAction),
+    /// The Room station, as its mouse, buttons and keys drive it.
+    Room(RoomInput),
     /// Wait until the result card takes input.
     CardUp,
     /// Wait for the same, then do what a button of the card does.
     Card(ResultAction),
     Machine(RoasterCommand),
     Speed(f32),
+    Auto(bool),
+    /// Let this many seconds go by.
+    Rest(f32),
     /// What Enter or a click on the scale does at the Bench.
     Confirm,
     /// Wait until the Bench waits for this step and its bags have all appeared.
@@ -44,8 +56,8 @@ enum Step {
 fn script() -> Vec<Step> {
     use self::Step::Buy;
     use self::Step::{
-        Bench, Card, CardUp, Confirm, Cup, Cycle, Game, Machine, Moment, Shot, Speed, Station,
-        Until,
+        Bench, Card, CardUp, Confirm, Cup, Cycle, Game, Machine, Moment, Rest, Room, Shot, Speed,
+        Station, Until,
     };
     use BuyInput::{HoverCard, HoverSack, Select, Step};
     use GameCommand::{Play, Quit};
@@ -56,6 +68,11 @@ fn script() -> Vec<Step> {
         Shot("01_choose_lot"),
         Station(self::Station::Bench),
         Shot("02_closed_station_hint"),
+        Station(self::Station::Room),
+        Shot("02_room_empty"),
+        Room(RoomInput::Hover(Some(self::Station::Buy))),
+        Shot("02_room_sacks_hovered"),
+        Room(RoomInput::Go(self::Station::Buy)),
         Buy(HoverSack(Some(1))),
         Shot("02a_colombia_picked_brazil_hovered"),
         Buy(HoverSack(None)),
@@ -87,7 +104,7 @@ fn script() -> Vec<Step> {
         Shot("08_cupping"),
         Station(self::Station::Room),
         Shot("08b_room_after_done"),
-        Station(self::Station::Cupping),
+        Room(RoomInput::Go(self::Station::Cupping)),
         Cup(CupAction::Confirm),
         Shot("09_cup_picked"),
         Cup(CupAction::Reveal),
@@ -96,7 +113,7 @@ fn script() -> Vec<Step> {
         Shot("09_result"),
         Station(self::Station::Room),
         Shot("09b_result_from_the_room"),
-        Station(self::Station::Cupping),
+        Room(RoomInput::Back),
         Card(RoastAgain),
         Shot("10_roast_again"),
         // The same lot all the way round again.
@@ -122,9 +139,147 @@ fn script() -> Vec<Step> {
         Machine(RoasterCommand::EmergencyStop),
         Until(|g, _| g.step() == RoastStep::Loaded),
         Shot("11_emergency_stop"),
+        Station(self::Station::Room),
+        Shot("11b_room_two_cupped_one_scrapped"),
+        Room(RoomInput::EndDay),
+        Shot("11c_end_day_asked"),
+        // The shot may take longer than the question stands: ask again.
+        Rest(CONFIRM_WITHIN + 0.5),
+        Room(RoomInput::EndDay),
+        Rest(CONFIRM_AFTER + 0.1),
+        Room(RoomInput::EndDay),
+        Shot("11d_day_ended"),
+        Room(RoomInput::Back),
         Game(Quit),
         Shot("12_back_to_demo"),
     ]
+}
+
+/// One batch round the loop with Auto roast, from a loaded machine to the result.
+fn batch(steps: &mut Vec<Step>) {
+    steps.extend([
+        Step::Cycle(CycleAction::Next),
+        Step::Until(|g, _| g.stage() == Stage::Bench),
+        Step::Game(GameCommand::Weighed),
+        Step::Game(GameCommand::Bagged),
+        Step::Cup(CupAction::Confirm),
+        Step::Cup(CupAction::Reveal),
+        Step::Until(|g, _| g.stage() == Stage::Result),
+    ]);
+}
+
+/// The Room station on its own. Batches differ as a player's would: dropped early, the
+/// gas held wide open, or left to Auto roast; two are thrown out.
+fn room_script() -> Vec<Step> {
+    use self::Station as At;
+    use Step::{Cycle, Game, Machine, Room, Shot, Speed, Station, Until};
+    let mut s = vec![
+        Speed(48.0),
+        Game(GameCommand::Play),
+        Station(At::Room),
+        Shot("room_empty"),
+        Room(RoomInput::Hover(Some(At::Buy))),
+        Shot("room_hover_buy"),
+        Room(RoomInput::Hover(Some(At::Roast))),
+        Shot("room_hover_roast_closed"),
+        Room(RoomInput::Hover(None)),
+        Room(RoomInput::Go(At::Buy)),
+        Game(GameCommand::ChooseLot(COLOMBIA)),
+        Station(At::Room),
+        Room(RoomInput::Hover(Some(At::Roast))),
+        Shot("room_hover_roast"),
+        Room(RoomInput::Hover(None)),
+        Cycle(CycleAction::Next),
+        Until(|_, c| c.phase == RoastPhase::Roast),
+        Step::Moment(|_, c| c.phase == RoastPhase::Roast && c.elapsed > 60.0),
+        Shot("room_mid_roast_first"),
+        Until(|g, _| g.stage() == Stage::Bench),
+        Station(At::Room),
+        Room(RoomInput::Hover(Some(At::Bench))),
+        Shot("room_hover_bench"),
+        Room(RoomInput::Hover(None)),
+        Game(GameCommand::Weighed),
+        Game(GameCommand::Bagged),
+        Station(At::Room),
+        Room(RoomInput::Hover(Some(At::Cupping))),
+        Shot("room_hover_cupping"),
+        Room(RoomInput::Hover(None)),
+        Room(RoomInput::Go(At::Cupping)),
+        Step::Cup(CupAction::Confirm),
+        Step::Cup(CupAction::Reveal),
+        Until(|g, _| g.stage() == Stage::Result),
+        Station(At::Room),
+        Shot("room_one_batch_result"),
+        Game(GameCommand::ChangeLot),
+        Station(At::Room),
+        Shot("room_one_batch"),
+    ];
+    let load = |s: &mut Vec<Step>, lot: Lot| {
+        s.push(Game(GameCommand::ChooseLot(lot)));
+        s.push(Until(|_, c| c.phase == RoastPhase::Idle));
+    };
+    for n in 2..=14 {
+        load(&mut s, if n % 2 == 0 { BRAZIL } else { COLOMBIA });
+        match n {
+            // Thrown out: aborted, and by the emergency stop. The lot is loaded again.
+            4 | 9 => {
+                s.extend([
+                    Cycle(CycleAction::Next),
+                    Until(|_, c| c.phase == RoastPhase::Roast),
+                    if n == 4 {
+                        Cycle(CycleAction::Abort)
+                    } else {
+                        Machine(RoasterCommand::EmergencyStop)
+                    },
+                    Until(|g, _| g.step() == RoastStep::Loaded),
+                    Game(GameCommand::ChangeLot),
+                ]);
+                continue;
+            }
+            // Dropped well before it is done.
+            3 | 8 | 12 => s.extend([
+                Cycle(CycleAction::Next),
+                Until(|_, c| c.phase == RoastPhase::Roast && c.heat.elapsed() > 440.0),
+            ]),
+            // The gas wide open and no air, from the charge on.
+            6 | 11 => s.extend([
+                Step::Auto(false),
+                Machine(RoasterCommand::SetGas(100.0)),
+                Machine(RoasterCommand::SetAir(0.0)),
+            ]),
+            _ => {}
+        }
+        batch(&mut s);
+        s.push(Step::Auto(true));
+        if n == 12 {
+            s.extend([Station(At::Room), Shot("room_result_many")]);
+        }
+        s.push(Game(GameCommand::ChangeLot));
+    }
+    s.extend([Station(At::Room), Shot("room_many_batches")]);
+    load(&mut s, COLOMBIA);
+    s.extend([
+        Cycle(CycleAction::Next),
+        Until(|_, c| c.phase == RoastPhase::Roast),
+        Station(At::Room),
+        Room(RoomInput::EndDay),
+        Step::Moment(|_, c| c.phase == RoastPhase::Roast && c.elapsed > 100.0),
+        Shot("room_end_day_refused"),
+        Until(|g, _| g.stage() == Stage::Bench),
+        Station(At::Room),
+        Room(RoomInput::EndDay),
+        Shot("room_end_day_asked"),
+        // The shot may take longer than the question stands: ask again.
+        Step::Rest(CONFIRM_WITHIN + 0.5),
+        Room(RoomInput::EndDay),
+        Step::Rest(CONFIRM_AFTER + 0.1),
+        Room(RoomInput::EndDay),
+        Shot("room_day_ended"),
+        Game(GameCommand::Quit),
+        Station(At::Room),
+        Shot("room_in_the_demo"),
+    ]);
+    s
 }
 
 /// Frames to wait after the screen is calm before a step runs.
@@ -145,6 +300,7 @@ struct Tour {
     wait: u32,
     waited: u32,
     lingered: bool,
+    rested: f32,
 }
 
 #[derive(SystemParam)]
@@ -155,28 +311,32 @@ struct Out<'w> {
     camera: MessageWriter<'w, StationRequest>,
     cup: MessageWriter<'w, CupAction>,
     result: MessageWriter<'w, ResultAction>,
+    room: MessageWriter<'w, RoomInput>,
     machine: MessageWriter<'w, RoasterCommand>,
     settings: MessageWriter<'w, SettingsRequest>,
     exit: MessageWriter<'w, AppExit>,
 }
 
 pub(super) fn add(app: &mut App) {
-    let Some(dir) = std::env::var("COFFEEVISUAL_GAME_TOUR")
-        .ok()
-        .filter(|d| !d.is_empty())
-    else {
-        return;
+    let asked = |name| std::env::var(name).ok().filter(|d: &String| !d.is_empty());
+    let (dir, steps) = match asked("COFFEEVISUAL_GAME_TOUR") {
+        Some(dir) => (dir, script()),
+        None => match asked("COFFEEVISUAL_ROOM_SHOTS") {
+            Some(dir) => (dir, room_script()),
+            None => return,
+        },
     };
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!("COFFEEVISUAL_GAME_TOUR: cannot create {dir}: {e}");
+        eprintln!("the tour cannot create {dir}: {e}");
     }
     app.insert_resource(Tour {
         dir,
-        steps: script(),
+        steps,
         at: 0,
         wait: WARMUP,
         waited: 0,
         lingered: false,
+        rested: 0.0,
     })
     .add_systems(Update, run);
 }
@@ -184,6 +344,7 @@ pub(super) fn add(app: &mut App) {
 #[allow(clippy::too_many_arguments)]
 fn run(
     mut commands: Commands,
+    time: Res<Time<Real>>,
     mut tour: ResMut<Tour>,
     mut out: Out,
     game: Res<GameState>,
@@ -193,6 +354,7 @@ fn run(
     settling: Res<BeanSettling>,
     settings: Res<Settings>,
     card: Res<CardGate>,
+    day: Res<DayLog>,
     target: Option<Res<HeadlessTarget>>,
 ) {
     if settling.0 {
@@ -219,6 +381,7 @@ fn run(
         Step::Cycle(a) => drop(out.cycle.write(a)),
         Step::Station(s) => drop(out.camera.write(StationRequest(CameraMode::Station(s)))),
         Step::Cup(a) => drop(out.cup.write(a)),
+        Step::Room(i) => drop(out.room.write(i)),
         Step::CardUp | Step::Card(_) => {
             if !card.armed() {
                 tour.waited += 1;
@@ -233,6 +396,15 @@ fn run(
             }
         }
         Step::Machine(c) => drop(out.machine.write(c)),
+        Step::Rest(secs) => {
+            // As the game counts it, so a slow frame is not taken for a pause.
+            tour.rested += time.delta_secs().min(0.1);
+            if tour.rested < secs {
+                return;
+            }
+            tour.rested = 0.0;
+        }
+        Step::Auto(on) => drop(out.settings.write(SettingsRequest::Auto(on))),
         Step::Speed(v) => drop(out.settings.write(SettingsRequest::Speed(v))),
         Step::Confirm => {
             if let Some(cmd) = desk.confirm(&game) {
@@ -266,13 +438,15 @@ fn run(
         }
         Step::Shot(name) => {
             println!(
-                "GAME_TOUR {name} playing={} stage={:?} step={:?} phase={} camera={:?} notice={:?}",
+                "GAME_TOUR {name} playing={} stage={:?} step={:?} phase={} camera={:?} notice={:?} day={} logged={}",
                 game.playing(),
                 game.stage(),
                 game.step(),
                 cycle.phase.name(),
                 rig.shown(),
                 game.notice(),
+                day.day(),
+                day.entries().len(),
             );
             capture(
                 &mut commands,
