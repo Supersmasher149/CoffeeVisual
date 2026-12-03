@@ -215,6 +215,8 @@ cup_score = green_score - 8 * (1 - roast_quality) - age_penalty
 >
 > **Technical notes.** The tray exists in `scenery/extras.rs` (six cups, two spoons, at x 3.0, z -1.9 on the bench top, at the right end of the bench; the scale is at x 1.75 at the left end). Two distinct camera framings of one bench keep the stations separate without new geometry; open question 3 asks if the cupping tray should move or get its own table.
 
+> **As built (slice task 11, result card and loop).** The card appears when the cup is revealed and replaces the cupping panel's own revealed view. At the tray it sits in the middle of the screen and covers most of the room (it does not move to the left), and the control bar is hidden while it shows; from any other station a small card on the right keeps the score, the advice and the buttons. "Next time" is the largest text. The graph is the roast HUD's, small, with the default recipe dotted behind it. "Roast again" is Enter, "Change lot" is O. The card takes input only after about a second of being on screen with no key pressed. Roasting again resets the whole machine, gas and airflow included; the Auto roast setting is left as the player had it. The last score of the same lot is shown beside the new one for the current playthrough only; nothing is saved.
+
 ### 3.5 Orders and briefs
 
 C-style cards sit on top of the roast. A brief names a goal and tolerances; the result card scores against it.

@@ -9,11 +9,13 @@
 //! - right, under the progress strip: the roast HUD (`M`, `hud/`)
 //! - bottom centre: the control bar ([`UiSlots::bottom_centre`])
 //! - bottom right: the FPS counter (`F3`)
-//! - the game's Play button, placeholder panel and closed-station hint
+//! - the game's Play button, Roast stage panel and closed-station hint
 //!   (`game_panel.rs`); the Bench stage's panel in the same place (`bench.rs`)
 //! - right, under the progress strip, at Buy: the lot cards (`buy.rs`)
 //! - right, at the Cupping station: the cupping panel and the cups on the tray
 //!   (`cupping/`)
+//! - after the cupping, the result card in the middle of the Cupping view, or a small
+//!   card on the right elsewhere (`result/`)
 //!
 //! # Adding a panel or button (for example a settings pop-up)
 //!
@@ -49,6 +51,9 @@ pub use cupping::{CupButton, KEYS as CUP_KEYS};
 pub use game_panel::GameButton;
 mod hud;
 mod progress;
+mod result;
+#[cfg(test)]
+pub use result::ResultButton;
 mod settings;
 mod stations;
 pub mod style;
@@ -104,6 +109,7 @@ impl Plugin for UiPlugin {
                 hud::HudPlugin,
                 buy::BuyPlugin,
                 cupping::CuppingPlugin,
+                result::ResultPlugin,
             ))
             .add_systems(Startup, spawn_root)
             .add_systems(PreUpdate, track_pointer.after(PickingSystems::Hover))

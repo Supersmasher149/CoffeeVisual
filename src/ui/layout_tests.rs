@@ -3,12 +3,15 @@
 
 use super::bench::BenchRoot;
 use super::controlbar::BarAction;
-use super::cupping::{CupPanelRoot, scenarios};
+use super::cupping::CupPanelRoot;
 use super::game_panel::{HintBox, PanelRoot};
 use super::progress::{IdleText, StripPanel, idle_message};
+use super::result::{AwayRoot, CardRoot};
 use super::stations::StationTab;
 use crate::game::bench::tests::at_the_bench;
 use crate::game::bench::{BenchDesk, BenchStep};
+use crate::game::quality::{Defect, DefectKind};
+use crate::game::scenarios::scenarios;
 use crate::game::{COLOMBIA, CupAction, GameCommand, GameState, Stage};
 use crate::roaster::{
     CameraMode, HeadlessTarget, Station, StationAccess, StationRequest, framing, smoke_app,
@@ -306,77 +309,244 @@ fn apart(what: &str, at: (u32, u32), a: (&str, Rect), others: &[(&str, Rect)]) {
     }
 }
 
-/// The cupping panel, before and after the reveal of every kind of roast, stays on the
-/// screen and clear of the strip, tabs, hint, control bar, the other panel and the cups.
+fn frames(app: &mut App, n: usize) {
+    for _ in 0..n {
+        app.update();
+    }
+}
+
+fn go(app: &mut App, station: Station) {
+    app.world_mut()
+        .write_message(StationRequest(CameraMode::Station(station)));
+    frames(app, 30);
+}
+
+fn reveal(app: &mut App) {
+    app.world_mut().write_message(CupAction::Confirm);
+    app.world_mut().write_message(CupAction::Confirm);
+    frames(app, 8);
+    assert_eq!(app.world().resource::<GameState>().stage(), Stage::Result);
+}
+
+/// The bar's panel takes no room (the full result card has it).
+fn bar_hidden(app: &mut App) -> bool {
+    let node = app
+        .world_mut()
+        .query_filtered::<&Node, With<super::controlbar::BarPanel>>()
+        .single(app.world())
+        .unwrap();
+    node.display == Display::None
+}
+
+/// Every text under `root` is inside `card`, and no two of them overlap.
+fn texts_fit(app: &mut App, root: Entity, card: Rect, what: &str) {
+    let mut stack = vec![root];
+    let mut found = Vec::new();
+    while let Some(e) = stack.pop() {
+        if let Some(children) = app.world().get::<Children>(e) {
+            stack.extend(children.iter());
+        }
+        if let Some(t) = app.world().get::<Text>(e) {
+            let t = t.0.clone();
+            found.push((t, rect_of(app, e)));
+        }
+    }
+    assert!(found.len() > 4, "{what}: {found:?}");
+    let slack = card.inflate(0.5);
+    for (i, (t, r)) in found.iter().enumerate() {
+        assert!(
+            r.width() > 0.0 && r.height() > 0.0,
+            "{what}: {t:?} has no room"
+        );
+        assert!(
+            slack.contains(r.min) && slack.contains(r.max),
+            "{what}: {t:?} at {r:?} leaves the card {card:?}"
+        );
+        for (u, o) in &found[i + 1..] {
+            let both = r.inflate(-1.0).intersect(o.inflate(-1.0));
+            // The graph's own labels are placed by the graph, which has its tests.
+            let graph = r.height() <= 14.0 && o.height() <= 14.0;
+            assert!(
+                graph || both.is_empty(),
+                "{what}: {t:?} {r:?} overlaps {u:?} {o:?}"
+            );
+        }
+    }
+}
+
+/// The cupping panel before the reveal, and the result card after it, of every kind of
+/// roast stay on the screen and clear of the strip, tabs, hint and each other.
 #[test]
-fn the_cupping_panel_fits_every_roast() {
+fn the_cupping_panel_and_result_card_fit_every_roast() {
     for size @ (w, h) in [(1280, 720), (1920, 1080)] {
         let view = Vec2::new(w as f32, h as f32);
         let mut app = app_at(w, h);
         for scenario in scenarios() {
             app.world_mut().insert_resource(scenario.poured());
-            app.world_mut()
-                .write_message(StationRequest(CameraMode::Station(Station::Cupping)));
-            for _ in 0..30 {
-                app.update();
-            }
+            go(&mut app, Station::Cupping);
             // A closed station asked for: its hint is up too.
-            app.world_mut()
-                .write_message(StationRequest(CameraMode::Station(Station::Bench)));
-            for revealed in [false, true] {
-                if revealed {
-                    app.world_mut()
-                        .write_message(StationRequest(CameraMode::Station(Station::Cupping)));
-                    for _ in 0..30 {
-                        app.update();
-                    }
-                    app.world_mut().write_message(CupAction::Confirm);
-                    app.world_mut().write_message(CupAction::Confirm);
-                    for _ in 0..5 {
-                        app.update();
-                    }
-                    assert_eq!(app.world().resource::<GameState>().stage(), Stage::Result);
-                } else {
-                    for _ in 0..30 {
-                        app.update();
-                    }
-                }
-                let what = format!("{} revealed={revealed}", scenario.name);
-                let panel = panel_in::<CupPanelRoot>(&mut app);
-                let (strip, tabs) = strip_and_tabs(&mut app);
-                let bar = control_bar(&mut app);
-                assert!(panel.height() > 100.0, "{what}: shown");
-                assert!(
-                    panel.min.x >= 0.0 && panel.max.x <= view.x && panel.max.y <= view.y,
-                    "{what} at {size:?}: off screen {panel:?}"
-                );
-                let hint = only::<HintBox>(&mut app);
-                let mut others = vec![("strip", strip), ("tabs", tabs), ("control bar", bar)];
-                if hint.height() > 0.0 {
-                    others.push(("hint", hint));
-                }
-                if revealed {
-                    // The result card moves to the left.
-                    let result = panel_in::<PanelRoot>(&mut app);
-                    assert!(result.max.x < view.x / 2.0, "{result:?}");
-                    apart(&what, size, ("result card", result), &others[..3]);
-                    others.push(("result card", result));
-                }
-                apart(&what, size, ("cupping panel", panel), &others);
-                for cup in 0..6 {
-                    for dy in [0.0, 0.056] {
-                        let p = on_screen(Station::Cupping, cup_at(cup) + Vec3::Y * dy, view);
-                        assert!(
-                            !panel.contains(p),
-                            "{what}: cup {cup} at {p} under {panel:?}"
-                        );
-                    }
+            go(&mut app, Station::Bench);
+            let what = format!("{} at {size:?}", scenario.name);
+            let panel = panel_in::<CupPanelRoot>(&mut app);
+            let (strip, tabs) = strip_and_tabs(&mut app);
+            let bar = control_bar(&mut app);
+            assert!(panel.height() > 100.0, "{what}: shown");
+            assert!(
+                panel.min.x >= 0.0 && panel.max.x <= view.x && panel.max.y <= view.y,
+                "{what}: off screen {panel:?}"
+            );
+            apart(
+                &what,
+                size,
+                ("cupping panel", panel),
+                &[("strip", strip), ("tabs", tabs), ("control bar", bar)],
+            );
+            for cup in 0..6 {
+                for dy in [0.0, 0.056] {
+                    let p = on_screen(Station::Cupping, cup_at(cup) + Vec3::Y * dy, view);
+                    assert!(
+                        !panel.contains(p),
+                        "{what}: cup {cup} at {p} under {panel:?}"
+                    );
                 }
             }
+            go(&mut app, Station::Cupping);
+            reveal(&mut app);
+            // A closed station asked for again, so the hint is up over the card.
+            go(&mut app, Station::Roast);
+            card_fits(&mut app, size, &what);
             app.world_mut().write_message(GameCommand::Quit);
-            for _ in 0..30 {
-                app.update();
-            }
+            frames(&mut app, 30);
+            assert!(!bar_hidden(&mut app), "{what}: the bar is back");
         }
+    }
+}
+
+/// The full card at the tray, and the small one at another station.
+fn card_fits(app: &mut App, size @ (w, h): (u32, u32), what: &str) {
+    let view = Vec2::new(w as f32, h as f32);
+    assert!(bar_hidden(app), "{what}: the card has the bar's room");
+    let card = panel_in::<CardRoot>(app);
+    let (strip, tabs) = strip_and_tabs(app);
+    let hint = only::<HintBox>(app);
+    assert!(hint.height() > 10.0, "{what}: the hint is up");
+    let fps = fps_rect(app);
+    assert!(card.height() > 300.0, "{what}: shown {card:?}");
+    assert!(
+        card.min.x >= 0.0 && card.max.x <= view.x && card.max.y <= view.y,
+        "{what}: off screen {card:?}"
+    );
+    assert!((card.center().x - view.x / 2.0).abs() < 2.0, "{card:?}");
+    apart(
+        what,
+        size,
+        ("result card", card),
+        &[
+            ("strip", strip),
+            ("tabs", tabs),
+            ("hint", hint),
+            ("FPS counter", fps),
+        ],
+    );
+    let root = app
+        .world_mut()
+        .query_filtered::<Entity, With<CardRoot>>()
+        .single(app.world())
+        .unwrap();
+    texts_fit(app, root, card, what);
+    go(app, Station::Room);
+    assert!(!bar_hidden(app), "{what}: the bar is back at Room");
+    let small = panel_in::<AwayRoot>(app);
+    let bar = control_bar(app);
+    let (strip, tabs) = strip_and_tabs(app);
+    assert!(small.height() > 100.0, "{what}: the small card");
+    assert!(
+        small.max.x <= view.x && small.min.x > view.x / 2.0,
+        "{small:?}"
+    );
+    apart(
+        what,
+        size,
+        ("small card", small),
+        &[
+            ("strip", strip),
+            ("tabs", tabs),
+            ("control bar", bar),
+            ("FPS counter", fps),
+        ],
+    );
+    let root = app
+        .world_mut()
+        .query_filtered::<Entity, With<AwayRoot>>()
+        .single(app.world())
+        .unwrap();
+    texts_fit(app, root, small, what);
+}
+
+fn fps_rect(app: &mut App) -> Rect {
+    let e = app
+        .world_mut()
+        .query_filtered::<Entity, With<crate::fps::FpsRoot>>()
+        .single(app.world())
+        .unwrap();
+    rect_of(app, e)
+}
+
+/// The wordiest card there could be: all four defects with long reasons, a previous
+/// score and the longest advice.
+#[test]
+fn the_wordiest_result_card_fits() {
+    let long = "Give the beans more time after first crack: drop a little later, \
+                or lower the gas so the finish is gentler.";
+    for size @ (w, h) in [(1280, 720), (1920, 1080)] {
+        let mut app = app_at(w, h);
+        let great = &scenarios()[0];
+        let mut game = great.poured();
+        game.apply(GameCommand::Cupped).unwrap();
+        game.apply(GameCommand::RoastAgain).unwrap();
+        great.roast_next(&mut game, None);
+        let defects = [
+            (
+                DefectKind::Scorching,
+                "Drum air passed 240 °C by 12:34, the beans scorched",
+            ),
+            (DefectKind::Baked, "RoR crashed at 13:47"),
+            (
+                DefectKind::Underdeveloped,
+                "Dropped before first crack (the beans reached 188 °C of 196 °C)",
+            ),
+            (
+                DefectKind::Flick,
+                "RoR flicked back up late in the roast, at 18:59",
+            ),
+        ]
+        .map(|(kind, reason)| Defect {
+            kind,
+            time: Some(300.0),
+            severity: 1.0,
+            reason: reason.to_owned(),
+        });
+        game.tamper(|batch| {
+            batch.roast.as_mut().unwrap().quality.defects = defects.to_vec();
+        });
+        app.world_mut().insert_resource(game);
+        go(&mut app, Station::Cupping);
+        reveal(&mut app);
+        app.world_mut().resource_mut::<GameState>().tamper(|batch| {
+            let cup = batch.cup.as_mut().unwrap();
+            cup.advice = long.to_owned();
+            cup.notes = vec![
+                "dark chocolate, smoky",
+                "grassy",
+                "sour",
+                "bready",
+                "flat",
+                "papery",
+                "burnt, ashy edges",
+                "rough finish",
+            ];
+        });
+        go(&mut app, Station::Roast);
+        card_fits(&mut app, size, "wordiest");
     }
 }

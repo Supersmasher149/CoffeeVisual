@@ -115,7 +115,7 @@ fn the_panel_keeps_clear_of_the_console_drum_and_trier() {
         assert!(
             panel.min.x > 0.0 && panel.max.x <= view.x && panel.max.y <= view.y - BOTTOM + 40.0
         );
-        // The game's placeholder panel steps to the left while the graph shows; the
+        // The game's panel steps to the left while the graph shows; the
         // tallest it gets at the Roast station.
         let aside = Rect::new(10.0, TOP, 10.0 + 290.0, TOP + 200.0);
         for part in [

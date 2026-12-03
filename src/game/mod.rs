@@ -14,6 +14,9 @@
 //!   legal moves, station gating and what an abort does (slice task 7).
 //! - `cupping.rs`: the Cupping station's tray: cups, the pick-then-reveal rule and when
 //!   it borrows the arrow keys.
+//! - `result.rs`: the result card's text and when its keys may act (slice task 11).
+//! - `scenarios.rs`: scripted roasts (great, baked, ..., too hot, timed out) that the
+//!   headless card tour and the tests share.
 //! - `plugin.rs`: [`GamePlugin`], which wires the state to the roast cycle and the cameras.
 //! - `tour.rs`: `COFFEEVISUAL_GAME_TOUR`, a headless walk of the loop with screenshots.
 
@@ -25,6 +28,8 @@ pub mod lot;
 mod plugin;
 #[allow(dead_code)] // some readings are for the station tasks
 pub mod quality;
+pub mod result;
+pub mod scenarios;
 pub mod state;
 #[allow(dead_code)] // some readings are for the HUD and station tasks
 pub mod thermal;
@@ -41,9 +46,10 @@ pub use lot::{BRAZIL, COLOMBIA, Lot};
 pub use plugin::GamePlugin;
 #[allow(unused_imports)] // for the station tasks
 pub use quality::{CupResult, DefectKind, QualityReport, cup_score, cupping, roast_quality};
+pub use result::{CardGate, ResultAction, ResultCard, result_card};
 #[allow(unused_imports)]
 pub use state::{
-    BAG_GRAMS, Bags, Batch, Effect, GameCommand, GameState, Notice, Refusal, RoastRecord,
+    BAG_GRAMS, Bags, Batch, Effect, GameCommand, GameState, Notice, PastCup, Refusal, RoastRecord,
     RoastStep, Stage,
 };
 #[allow(unused_imports)]

@@ -38,7 +38,7 @@ impl Default for ShowFps {
 struct RefreshTimer(Timer);
 
 #[derive(Component)]
-struct FpsRoot;
+pub(crate) struct FpsRoot;
 
 #[derive(Component)]
 struct FpsText;

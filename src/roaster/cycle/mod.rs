@@ -66,7 +66,8 @@ pub enum CycleAction {
     Next,
     /// Esc: back to Idle with an emergency stop.
     Abort,
-    /// Back to Idle quietly, from any phase: what the game flow sends between batches.
+    /// Back to Idle quietly, from any phase, with the machine at its startup state and
+    /// the last roast forgotten: what the game flow sends between batches.
     Reset,
 }
 
@@ -207,7 +208,15 @@ fn drive_cycle(
             cur.apply(RoasterCommand::EmergencyStop);
         }
         Some(CycleAction::Next) => cycle.press_enter(),
-        Some(CycleAction::Reset) => cycle.abort(),
+        Some(CycleAction::Reset) => {
+            // Nothing of the last batch is left: the machine is as at startup (gas and
+            // airflow included) and the finished curve is gone.
+            cycle.clear();
+            sent.push(RoasterCommand::Reset);
+            cur.apply(RoasterCommand::Reset);
+            (cycle.gas, cycle.air) = (cur.gas, cur.air);
+            cycle.auto_sent = (cur.gas, cur.air);
+        }
         None => cycle.step(settings.sim_dt(time.delta_secs())),
     }
     sent.extend(cycle.sync(&cur));
