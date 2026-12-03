@@ -15,6 +15,7 @@
 //! ```
 
 use super::brief::SLICE_BRIEF;
+use super::day::DayEntry;
 use super::lot::{COLOMBIA, Lot};
 use super::quality::{CupResult, QualityReport, cupping, roast_quality};
 use super::thermal::{CurveSample, REF_BATCH_KG};
@@ -92,6 +93,8 @@ pub struct Effect {
     pub lot: Option<Lot>,
     /// Move the camera here.
     pub go: Option<CameraMode>,
+    /// A batch left the loop: its line for the day's log.
+    pub log: Option<DayEntry>,
 }
 
 impl Effect {
@@ -314,11 +317,13 @@ impl GameState {
                 }
             }
             Quit => {
+                let log = self.thrown_out();
                 *self = Self::default();
                 Effect {
                     reset_cycle: true,
                     lot: Some(COLOMBIA), // the demo's lot
                     go: Some(CameraMode::Photo),
+                    log,
                 }
             }
             ChooseLot(lot) => {
@@ -361,7 +366,10 @@ impl GameState {
                     }
                 }
                 self.stage = Stage::Result;
-                Effect::default()
+                Effect {
+                    log: self.batch.as_ref().and_then(DayEntry::cupped),
+                    ..Effect::default()
+                }
             }
             RoastAgain => {
                 let lot = self.lot().unwrap_or(COLOMBIA);
@@ -387,6 +395,24 @@ impl GameState {
                 }
             }
         })
+    }
+
+    /// The log line of the batch in hand if it were thrown away now: its beans have been
+    /// in the drum and it has not been logged by the cupping.
+    fn thrown_out(&self) -> Option<DayEntry> {
+        let spent = match self.stage {
+            Stage::Roast => match self.step {
+                RoastStep::Loaded => false,
+                RoastStep::Heating { phase } => phase != RoastPhase::Preheat,
+                RoastStep::Cooling => true,
+            },
+            Stage::Bench | Stage::Cup => true,
+            Stage::ChooseLot | Stage::Result => false,
+        };
+        self.batch
+            .as_ref()
+            .filter(|_| spent)
+            .map(DayEntry::scrapped)
     }
 
     /// A fresh batch of `lot` at the machine: nothing of the one before survives.
@@ -438,15 +464,21 @@ impl GameState {
                 })
             }
             (RoastStep::Heating { phase }, Idle) => {
-                self.notice = Some(if std::mem::take(&mut self.estop) {
-                    Notice::EmergencyStopped
-                } else if phase == Preheat {
+                let estop = std::mem::take(&mut self.estop);
+                self.notice = Some(if phase == Preheat {
+                    // However it was stopped, the beans never left the hopper.
                     Notice::PreheatCancelled
+                } else if estop {
+                    Notice::EmergencyStopped
                 } else {
                     Notice::BatchScrapped
                 });
+                let log = self.thrown_out();
                 self.step = RoastStep::Loaded;
-                Some(Effect::default())
+                Some(Effect {
+                    log,
+                    ..Effect::default()
+                })
             }
             (RoastStep::Cooling, Done) => Some(self.cooled()),
             (RoastStep::Cooling, Idle) => {
@@ -500,11 +532,8 @@ impl GameState {
             (Stage::ChooseLot, Buy) => None,
             (Stage::ChooseLot, _) => Some("Choose a lot at Buy first."),
             (Stage::Roast, Buy) if heating => Some("A roast is running. Finish or abort it first."),
-            (Stage::Roast, Buy | Roast) if cooling => Some(if station == Buy {
-                "Finish this batch first."
-            } else {
-                "The beans are dropped: this roast is over."
-            }),
+            (Stage::Roast, Buy) if cooling => Some("Finish this batch first."),
+            // Roast stays open while the beans cool: that is where the player stands.
             (Stage::Roast, Buy | Roast) => None,
             (Stage::Roast, Bench) if cooling => Some("The Bench opens when the beans are cool."),
             (Stage::Roast, Bench) => Some("Roast and cool a batch first."),
@@ -535,6 +564,7 @@ impl GameState {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::game::day::DayLog;
     use crate::game::lot::BRAZIL;
     use GameCommand::*;
 
@@ -550,20 +580,23 @@ pub(crate) mod tests {
     ];
 
     /// A cycle driven by hand, observed after every change like the plugin does.
-    struct Rig {
-        game: GameState,
-        cycle: RoastCycle,
+    pub(crate) struct Rig {
+        pub game: GameState,
+        pub cycle: RoastCycle,
+        /// Every line the effects asked to be logged.
+        pub log: DayLog,
     }
 
     impl Rig {
-        fn new() -> Self {
+        pub fn new() -> Self {
             Self {
                 game: GameState::default(),
                 cycle: RoastCycle::default(),
+                log: DayLog::default(),
             }
         }
 
-        fn send(&mut self, cmd: GameCommand) -> Effect {
+        pub fn send(&mut self, cmd: GameCommand) -> Effect {
             let e = self
                 .game
                 .apply(cmd)
@@ -574,25 +607,35 @@ pub(crate) mod tests {
             if e.reset_cycle {
                 self.cycle.abort();
             }
+            self.note(Some(e));
             e
         }
 
-        fn watch(&mut self) -> Option<Effect> {
-            self.game.observe(&self.cycle)
+        /// What the plugin does with the log line of an effect.
+        fn note(&mut self, effect: Option<Effect>) {
+            if let Some(entry) = effect.and_then(|e| e.log) {
+                self.log.add(entry);
+            }
         }
 
-        fn next(&mut self) -> Option<Effect> {
+        pub fn watch(&mut self) -> Option<Effect> {
+            let effect = self.game.observe(&self.cycle);
+            self.note(effect);
+            effect
+        }
+
+        pub fn next(&mut self) -> Option<Effect> {
             self.cycle.press_enter();
             self.watch()
         }
 
-        fn run(&mut self, secs: f32) -> Option<Effect> {
+        pub fn run(&mut self, secs: f32) -> Option<Effect> {
             self.cycle.step(secs);
             self.watch()
         }
 
         /// From a loaded batch to the drop at the recipe time.
-        fn roast(&mut self) {
+        pub fn roast(&mut self) {
             self.next(); // preheat
             self.next(); // charge
             self.next(); // roast
@@ -600,13 +643,18 @@ pub(crate) mod tests {
             assert_eq!(self.game.step(), RoastStep::Cooling);
         }
 
-        fn cool(&mut self) -> Effect {
+        pub fn cool(&mut self) -> Effect {
             self.run(400.0).expect("cooled")
         }
     }
 
+    /// The game in each distinct point of the loop.
+    pub(crate) fn points() -> Vec<(&'static str, GameState)> {
+        rigs().into_iter().map(|(n, r)| (n, r.game)).collect()
+    }
+
     /// A rig in each distinct point of the loop.
-    fn points() -> Vec<(&'static str, Rig)> {
+    fn rigs() -> Vec<(&'static str, Rig)> {
         let at = |n: usize| {
             let mut r = Rig::new();
             let steps: [fn(&mut Rig); 8] = [
@@ -666,7 +714,7 @@ pub(crate) mod tests {
             ("cup", &[Quit, Cupped]),
             ("result", &[Quit, RoastAgain, ChangeLot]),
         ];
-        for ((name, rig), (want_name, accepted)) in points().into_iter().zip(legal) {
+        for ((name, rig), (want_name, accepted)) in rigs().into_iter().zip(legal) {
             assert_eq!(name, want_name);
             for cmd in ALL {
                 let mut game = rig.game.clone();
@@ -696,13 +744,13 @@ pub(crate) mod tests {
             ("choose", &[Buy, Room]),
             ("loaded", &[Buy, Roast, Room]),
             ("heating", &[Roast, Room]),
-            ("cooling", &[Room]),
+            ("cooling", &[Roast, Room]),
             ("bench", &[Bench, Room]),
             ("weighed", &[Bench, Room]),
             ("cup", &[Cupping, Room]),
             ("result", &[Cupping, Room]),
         ];
-        for ((name, rig), (_, want)) in points().into_iter().zip(open) {
+        for ((name, rig), (_, want)) in rigs().into_iter().zip(open) {
             for s in Station::ALL {
                 let why = rig.game.closed(s);
                 assert_eq!(why.is_none(), want.contains(&s), "{name}: {s:?} {why:?}");
@@ -715,7 +763,7 @@ pub(crate) mod tests {
 
     #[test]
     fn start_and_reset_gates() {
-        for (name, rig) in points() {
+        for (name, rig) in rigs() {
             let demo = name == "demo";
             assert_eq!(rig.game.may_start(), demo || name == "loaded", "{name}");
             assert_eq!(rig.game.may_reset(), demo, "{name}");
@@ -802,6 +850,12 @@ pub(crate) mod tests {
         r.send(Play);
         r.send(ChooseLot(COLOMBIA));
         assert!(!r.game.emergency_stop(), "nothing is running");
+        // While preheating the beans are still in the hopper: they are kept.
+        r.next();
+        assert!(r.game.emergency_stop());
+        r.cycle.abort();
+        r.watch();
+        assert_eq!(r.game.notice(), Some(Notice::PreheatCancelled));
         r.next();
         r.next();
         r.next();
@@ -840,7 +894,7 @@ pub(crate) mod tests {
     /// After the roast, nothing the machine does can touch the batch.
     #[test]
     fn abort_at_bench_cup_and_result_changes_nothing() {
-        for (name, mut r) in points() {
+        for (name, mut r) in rigs() {
             if !["choose", "bench", "weighed", "cup", "result"].contains(&name) {
                 continue;
             }
@@ -921,7 +975,7 @@ pub(crate) mod tests {
 
     #[test]
     fn quit_forgets_everything_and_play_starts_fresh() {
-        for (name, mut r) in points().into_iter().skip(1) {
+        for (name, mut r) in rigs().into_iter().skip(1) {
             let e = r.send(Quit);
             assert_eq!(r.game, GameState::default(), "{name}");
             assert_eq!(e.go, Some(CameraMode::Photo));
