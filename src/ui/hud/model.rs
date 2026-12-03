@@ -304,7 +304,7 @@ fn words(kind: DefectKind, time: Option<f32>, first_crack: Option<f32>) -> Strin
             "UNDERDEVELOPED: no first crack".to_owned()
         }
         DefectKind::Underdeveloped => "UNDERDEVELOPED: dropped too soon".to_owned(),
-        DefectKind::OverRoasted => format!("OVER-ROASTED from {at}: too dark"),
+        DefectKind::OverRoasted => format!("OVER-ROASTED from {at}: gone too far"),
         DefectKind::OverDeveloped => format!("OVER-DEVELOPED from {at}: too long"),
         DefectKind::Stalled => format!("STALLED: no first crack by {at}"),
     }
