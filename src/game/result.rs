@@ -294,7 +294,7 @@ mod tests {
     use super::*;
     use crate::game::cupping::BATCH_CUP;
     use crate::game::scenarios::{Scenario, scenarios};
-    use crate::game::{BRAZIL, COLOMBIA, CupAction, Tasting, cupping, roast_quality};
+    use crate::game::{BRAZIL, COLOMBIA, CupAction, Tasting, cupping};
 
     fn tasted(name: &str) -> GameState {
         let scenario: Scenario = scenarios().into_iter().find(|s| s.name == name).unwrap();
@@ -502,15 +502,16 @@ mod tests {
     }
 
     #[test]
-    fn roast_quality_is_not_recomputed() {
-        // The card reads the record even if it disagrees with the curve.
-        let game = tasted("great");
-        let batch = game.batch().unwrap();
-        let recorded = &batch.roast.as_ref().unwrap().quality;
-        let model = scenarios()[0].recipe.run(&COLOMBIA, 540.0);
-        let again = roast_quality(&model, &COLOMBIA, &crate::game::SLICE_BRIEF);
-        assert_eq!(result_card(&game).unwrap().curve.defects, recorded.defects);
-        assert_eq!(again.defects, recorded.defects);
+    fn the_card_reads_the_record_and_scores_nothing_again() {
+        // A record that disagrees with its own curve is shown as recorded.
+        let mut game = tasted("great");
+        game.tamper(|batch| {
+            batch.roast.as_mut().unwrap().quality.colour = 0.25;
+            batch.cup.as_mut().unwrap().score = 12.3;
+        });
+        let card = result_card(&game).unwrap();
+        assert_eq!(card.parts[0].value, 0.25);
+        assert_eq!(card.score, "12.3");
     }
 
     const STEP: f32 = 0.1;
