@@ -92,7 +92,7 @@ pub const BOTTOM: f32 = 155.0;
 /// column on the right, clear of the console, drum and trier in the Roast framing
 /// (those are in the middle and to the left of it).
 pub fn panel_rect(view: Vec2) -> Rect {
-    let width = (view.x * 0.29).clamp(330.0, 520.0).round();
+    let width = (view.x * 0.275).clamp(330.0, 520.0).round();
     let height = (view.y - TOP - BOTTOM).clamp(420.0, 640.0).round();
     let x = view.x - crate::ui::style::MARGIN - width;
     Rect::new(x, TOP, x + width, TOP + height)

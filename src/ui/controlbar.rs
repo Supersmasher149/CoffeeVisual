@@ -11,8 +11,8 @@ use super::style::*;
 use super::{UiPointer, UiSlots};
 use crate::roaster::DIAL_KEYS;
 use crate::roaster::{
-    BeanSettling, CameraRig, CameraView, CycleAction, CycleGate, RoastCycle, RoastPhase, RoasterCommand,
-    RoasterControls, Settings, SettingsRequest,
+    BeanSettling, CameraRig, CameraView, CycleAction, CycleGate, RoastCycle, RoastPhase,
+    RoasterCommand, RoasterControls, Settings, SettingsRequest,
 };
 use bevy::prelude::*;
 

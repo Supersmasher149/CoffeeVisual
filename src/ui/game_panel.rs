@@ -14,8 +14,9 @@ use crate::roaster::{CameraMode, CameraRig, RoastPhase, Station, StationRequest}
 use bevy::prelude::*;
 
 pub(super) const WIDTH: f32 = 290.0;
-/// Distance from the top of the screen of the panel when it sits on the left.
-pub(super) const ASIDE_TOP: f32 = super::hud::TOP;
+/// Distance from the top of the screen of the panel, on either side: below the
+/// progress strip, which is wide enough at 1280x720 to run under the panel's corner.
+pub(super) const PANEL_TOP: f32 = super::hud::TOP;
 /// Seconds a "closed" hint stays after a key or a refused request.
 const HINT_SECS: f32 = 3.0;
 
@@ -143,8 +144,8 @@ pub fn hint_for(game: &GameState, station: Station) -> Option<String> {
 #[derive(Component)]
 struct PlayButton;
 
-/// Where the panel sits: under the gear button on the right, or, while the roast graph
-/// has that side, under the Help hint on the left (below the progress strip).
+/// Where the panel sits: below the progress strip, on the right or, while the roast
+/// graph has that side, on the left.
 fn dodge_hud(
     mut commands: Commands,
     hud: Res<RoastHud>,
@@ -167,14 +168,14 @@ fn dodge_hud(
 }
 
 fn panel_place(aside: bool) -> Node {
-    let (top, left, right) = if aside {
-        (ASIDE_TOP - MARGIN, Val::Px(0.0), Val::Auto)
+    let (left, right) = if aside {
+        (Val::Px(0.0), Val::Auto)
     } else {
-        (48.0, Val::Auto, Val::Px(0.0))
+        (Val::Auto, Val::Px(0.0))
     };
     Node {
         position_type: PositionType::Absolute,
-        top: Val::Px(top),
+        top: Val::Px(PANEL_TOP - MARGIN),
         left,
         right,
         width: Val::Px(WIDTH),
@@ -184,14 +185,14 @@ fn panel_place(aside: bool) -> Node {
 
 /// Holds the panel; rebuilt when the model changes.
 #[derive(Component)]
-struct PanelRoot;
+pub(super) struct PanelRoot;
 
 /// A panel button and what it sends.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct GameButton(pub GameCommand);
 
 #[derive(Component)]
-struct HintBox;
+pub(super) struct HintBox;
 
 #[derive(Component)]
 struct HintText;
@@ -226,7 +227,7 @@ fn spawn(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>, rig: Re
             chip_button(&font, "Play the game", "→"),
         )],
     ));
-    // Under the gear button, on the right.
+    // On the right, below the progress strip.
     commands.spawn((
         PanelRoot,
         panel_place(false),
@@ -238,7 +239,7 @@ fn spawn(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>, rig: Re
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(MARGIN + 134.0),
+                top: Val::Px(MARGIN + 148.0),
                 left: Val::Px(0.0),
                 right: Val::Px(0.0),
                 justify_content: JustifyContent::Center,

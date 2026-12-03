@@ -118,7 +118,14 @@ fn the_panel_keeps_clear_of_the_console_drum_and_trier() {
         // The game's placeholder panel steps to the left while the graph shows; the
         // tallest it gets at the Roast station.
         let aside = Rect::new(10.0, TOP, 10.0 + 290.0, TOP + 200.0);
-        for part in ["Console", "Drum", "Trier", "CoolingPan", "GasDial", "AirDial"] {
+        for part in [
+            "Console",
+            "Drum",
+            "Trier",
+            "CoolingPan",
+            "GasDial",
+            "AirDial",
+        ] {
             let r = on_screen(part, view);
             assert!(r.max.x > 0.0 && r.min.x < view.x, "{part} in view");
             assert!(

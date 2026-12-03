@@ -10,8 +10,8 @@
 
 use super::{HudStats, RoastHud};
 use crate::roaster::{
-    capture, BeanSettling, CameraMode, CameraRig, CycleAction, HeadlessTarget, RoastCycle, RoastPhase,
-    SettingsRequest, Station, StationRequest,
+    BeanSettling, CameraMode, CameraRig, CycleAction, HeadlessTarget, RoastCycle, RoastPhase,
+    SettingsRequest, Station, StationRequest, capture,
 };
 use bevy::prelude::*;
 
@@ -112,7 +112,7 @@ fn run(
         if frame == WARMUP + 30
             && let Some(dir) = &tour.dir
         {
-            shoot(
+            capture(
                 &mut commands,
                 target.as_deref(),
                 format!("{dir}/hud_before.png"),
@@ -153,7 +153,7 @@ fn run(
         && cycle.heat.elapsed() >= s
     {
         tour.next += 1;
-        shoot(
+        capture(
             &mut commands,
             target.as_deref(),
             format!("{dir}/hud_roast_{s:.0}.png"),
@@ -161,7 +161,7 @@ fn run(
     }
     if cycle.phase == RoastPhase::Cool && cycle.elapsed >= 40.0 && tour.after_shot.is_none() {
         tour.after_shot = Some(frame);
-        shoot(
+        capture(
             &mut commands,
             target.as_deref(),
             format!("{dir}/hud_after.png"),

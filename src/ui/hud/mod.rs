@@ -24,6 +24,8 @@ mod model;
 mod raster;
 mod tour;
 
+#[cfg(test)]
+pub use model::panel_rect;
 pub use model::{RoastHud, TOP};
 
 use super::UiOverlay;
