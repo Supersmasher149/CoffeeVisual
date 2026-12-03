@@ -5,7 +5,7 @@
 //! line.
 
 use super::bench::{BenchDesk, BenchStep, STACK_MAX};
-use super::lot::{BRAZIL, COLOMBIA};
+use super::buy::BuyInput;
 use super::state::{GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{
     BeanSettling, CameraMode, CameraRig, CycleAction, HeadlessTarget, RoastCycle, RoastPhase,
@@ -17,6 +17,8 @@ use bevy::prelude::*;
 #[derive(Clone, Copy)]
 enum Step {
     Game(GameCommand),
+    /// The Buy station, as its mouse and keys drive it.
+    Buy(BuyInput),
     Cycle(CycleAction),
     Station(Station),
     Machine(RoasterCommand),
@@ -33,15 +35,28 @@ enum Step {
 }
 
 fn script() -> Vec<Step> {
+    use self::Step::Buy;
+    use self::Step::{Bench, Confirm, Cycle, Game, Machine, Moment, Shot, Speed, Station, Until};
+    use BuyInput::{HoverCard, HoverSack, Select, Step};
     use GameCommand::*;
-    use Step::*;
     vec![
         Shot("00_demo"),
         Game(Play),
         Shot("01_choose_lot"),
         Station(self::Station::Bench),
         Shot("02_closed_station_hint"),
-        Game(ChooseLot(COLOMBIA)),
+        Buy(HoverSack(Some(1))),
+        Shot("02a_colombia_picked_brazil_hovered"),
+        Buy(HoverSack(None)),
+        Buy(Select(1)),
+        Shot("02b_brazil_picked"),
+        Buy(HoverCard(Some(0))),
+        Shot("02c_brazil_picked_colombia_hovered"),
+        Buy(HoverCard(None)),
+        Buy(Select(0)),
+        Buy(BuyInput::Buy(None)),
+        Shot("02d_carrying"),
+        Until(|g, _| g.stage() == Stage::Roast),
         Shot("03_roast_loaded"),
         Speed(12.0),
         Cycle(CycleAction::Next),
@@ -67,7 +82,10 @@ fn script() -> Vec<Step> {
         Game(RoastAgain),
         Shot("10_roast_again"),
         Game(ChangeLot),
-        Game(ChooseLot(BRAZIL)),
+        Shot("10a_back_at_buy"),
+        Buy(Step(1)),
+        Buy(BuyInput::Buy(None)),
+        Until(|g, _| g.stage() == Stage::Roast),
         Cycle(CycleAction::Next),
         Until(|_, c| c.phase == RoastPhase::Roast && c.elapsed > 120.0),
         Machine(RoasterCommand::EmergencyStop),
@@ -101,6 +119,7 @@ struct Tour {
 #[derive(SystemParam)]
 struct Out<'w> {
     game: MessageWriter<'w, GameCommand>,
+    buy: MessageWriter<'w, BuyInput>,
     cycle: MessageWriter<'w, CycleAction>,
     camera: MessageWriter<'w, StationRequest>,
     machine: MessageWriter<'w, RoasterCommand>,
@@ -162,6 +181,7 @@ fn run(
     let mut wait = SETTLE;
     match step {
         Step::Game(c) => drop(out.game.write(c)),
+        Step::Buy(i) => drop(out.buy.write(i)),
         Step::Cycle(a) => drop(out.cycle.write(a)),
         Step::Station(s) => drop(out.camera.write(StationRequest(CameraMode::Station(s)))),
         Step::Machine(c) => drop(out.machine.write(c)),

@@ -188,6 +188,10 @@ pub fn next_label(phase: RoastPhase) -> &'static str {
 
 pub struct ControlBarPlugin;
 
+/// The bar's panel (the layout test keeps other panels off it).
+#[derive(Component)]
+pub(super) struct BarPanel;
+
 impl Plugin for ControlBarPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_bar.after(super::spawn_root))
@@ -199,6 +203,7 @@ fn spawn_bar(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
     let font = &*font;
     let bar = commands
         .spawn((
+            BarPanel,
             panel(Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,

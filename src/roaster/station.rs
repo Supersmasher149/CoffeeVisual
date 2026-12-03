@@ -184,8 +184,9 @@ pub fn framing(s: Station) -> OrbitPose {
         fov: deg(fov),
     };
     match s {
-        // Low, a little above the sacks, looking into the corner from beside the machine.
-        Station::Buy => p([-2.0, 0.5, -1.0], 0.24, 0.30, 3.4, 42.0),
+        // From high beside the machine, down on the pallets along the back wall, so the
+        // prints of both lots on sale show left of the lot cards.
+        Station::Buy => p([-1.0, 0.45, -1.45], 0.0, 0.80, 3.25, 42.0),
         // The operator's view: console and trier at the front, drum above, pan below.
         Station::Roast => p([-0.12, 1.25, 0.4], -0.16, 0.25, 2.8, 40.0),
         // From the front and above the bench, the scale in the middle.
@@ -201,11 +202,12 @@ pub fn framing(s: Station) -> OrbitPose {
 #[cfg(test)]
 pub fn subjects(s: Station) -> Vec<Vec3> {
     match s {
-        // Sacks on the two nearest pallets of the corner.
+        // Sacks of both lots: Colombia (the leaning one, the left pallet) and Brazil
+        // (on top of the left pallet).
         Station::Buy => vec![
-            Vec3::new(-2.0, 0.4, -1.7),
-            Vec3::new(-2.1, 0.4, 0.0),
-            Vec3::new(-1.0, 0.4, -1.7),
+            Vec3::new(-1.22, 0.5, -0.94),
+            Vec3::new(-2.3, 0.4, -1.48),
+            Vec3::new(-1.88, 0.62, -1.92),
         ],
         // Console face, drum, trier.
         Station::Roast => vec![

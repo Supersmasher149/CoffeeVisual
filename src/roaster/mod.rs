@@ -27,7 +27,7 @@ pub use settings::{
     BEAN_STEPS, BeanSettling, GAME_SPEEDS, Settings, SettingsRequest, Step, can_step, speed_label,
     step_in, thousands,
 };
-pub use shared::{PhysicsMode, RoastPhase};
+pub use shared::{ClaimKeys, PhysicsMode, RoastPhase};
 #[cfg(test)]
 pub use station::framing;
 pub use station::{CameraMode, CameraRig, ReduceMotion, Station, StationAccess, StationRequest};

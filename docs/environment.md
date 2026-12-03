@@ -27,7 +27,7 @@ CoffeeVisual reads these environment variables at startup. Anything that takes s
 | `COFFEEVISUAL_SIZE=WxH` | Off-screen image size when headless (default 1280x720). |
 | `COFFEEVISUAL_STATION=buy\|roast\|bench\|cupping\|room\|photo` | Start locked at that station camera (no fly-over), or in Photo mode. Default: Photo mode (the free orbit camera). Ignored by bench, record and shots runs. |
 | `COFFEEVISUAL_STATIONS=<dir>` | Headless station tour: one screenshot per station (`station_1_buy.png` ..), `photo.png`, 25 frames of the Roast to Bench fly-over (`flight_0.png` ..) and the reduce-motion fade, then exit. Pair with `COFFEEVISUAL_SIZE=1920x1080`. |
-| `COFFEEVISUAL_GAME_TOUR=<dir>` | Headless walk of the whole game loop (choose a lot, roast, weigh and bag, cup, result, roast again, an emergency stop, back to the demo), one screenshot per stage (`00_demo.png` .. `12_back_to_demo.png`), then exit. Pair with `COFFEEVISUAL_SIZE=1920x1080`. |
+| `COFFEEVISUAL_GAME_TOUR=<dir>` | Headless walk of the whole game loop (choose a lot at Buy, including hovered, picked and carried states, roast, weigh and bag, cup, result, roast again, an emergency stop, back to the demo), one screenshot per stage (`00_demo.png` .. `12_back_to_demo.png`), then exit. Pair with `COFFEEVISUAL_SIZE=1920x1080`. |
 | `COFFEEVISUAL_SHOTS=<dir>` | Save a screenshot of each standard view into `<dir>`, then exit. |
 | `COFFEEVISUAL_RECORD=<dir>` | Record one full cycle as numbered PNG frames into `<dir>`, then exit. |
 | `COFFEEVISUAL_RECORD_PHASE=drop\|cool\|charge` | With `COFFEEVISUAL_RECORD`: record a close-up clip of that phase in a small window (640x360) instead of a full cycle. |

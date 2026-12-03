@@ -244,7 +244,7 @@ impl Plugin for ControlsPlugin {
                 Update,
                 (
                     track_drag,
-                    keyboard,
+                    keyboard.after(super::shared::ClaimKeys),
                     knobs::knob_input,
                     apply_commands,
                     (drive_joints, drive_rotors, light_lamps, animate_press),

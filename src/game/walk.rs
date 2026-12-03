@@ -1,16 +1,17 @@
 //! Headless end-to-end walks of the loop in the real app (renderer off, as in the
-//! smoke tests): the on-screen buttons are pressed, the roast cycle runs at 48x, and
-//! the gates, cameras and hand-over data are checked on the way.
+//! smoke tests): the on-screen buttons and lot cards are pressed, the roast cycle runs
+//! at 48x, and the gates, cameras and hand-over data are checked on the way.
 
 use super::bench::{BenchDesk, BenchStep, STACK_MAX};
-use super::{BRAZIL, COLOMBIA, GameCommand, GameState, Notice, RoastStep, Stage};
+use super::buy::SHELF;
+use super::{BRAZIL, COLOMBIA, GameCommand, GameState, Lot, Notice, RoastStep, Stage};
 use crate::roaster::{
     BeanSettling, CameraMode, CameraRig, CurrentLot, CycleAction, RoastCycle, RoastPhase,
     RoasterCommand, SettingsRequest, Station, StationAccess, StationRequest, smoke_app,
 };
 use crate::scenery::SceneryRequest;
 use crate::scenery::bench_station::{BenchProps, ScalePad, StackBag};
-use crate::ui::{BenchButton, BenchInput, GameButton};
+use crate::ui::{BenchButton, BenchInput, BuyButton, GameButton};
 use bevy::input::InputSystems;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::picking::PickingSystems;
@@ -42,7 +43,9 @@ fn click(mut next: ResMut<ToPress>, mut buttons: Query<&mut Interaction>) {
 fn start() -> App {
     let mut app = smoke_app(false);
     app.init_resource::<ToPress>()
-        .add_systems(PreUpdate, click.after(UiSystems::Focus));
+        .init_resource::<Bought>()
+        .add_systems(PreUpdate, click.after(UiSystems::Focus))
+        .add_systems(Last, bought);
     run(&mut app, 40);
     for _ in 0..2000 {
         if !app.world().resource::<BeanSettling>().0 {
@@ -102,6 +105,35 @@ fn count_shown<C: Component>(app: &mut App) -> usize {
         .iter(app.world())
         .filter(|v| **v != Visibility::Hidden)
         .count()
+}
+
+#[derive(Resource, Default)]
+struct Bought(Vec<GameCommand>);
+
+fn bought(mut r: MessageReader<GameCommand>, mut b: ResMut<Bought>) {
+    b.0.extend(r.read().filter(|c| matches!(c, GameCommand::ChooseLot(_))));
+}
+
+/// Presses a lot card's Buy button and sits through the carry cue.
+fn buy(app: &mut App, lot: Lot) {
+    let at = SHELF.iter().position(|l| *l == lot).expect("on sale");
+    let button = app
+        .world_mut()
+        .query::<(Entity, &BuyButton)>()
+        .iter(app.world())
+        .find(|(_, b)| b.0 == at)
+        .expect("a Buy button")
+        .0;
+    app.world_mut().resource_mut::<Bought>().0.clear();
+    app.world_mut().resource_mut::<ToPress>().0 = Some(button);
+    run(app, 4);
+    assert_eq!(game(app).stage(), Stage::ChooseLot, "carried first");
+    until(app, "the purchase", |a| game(a).stage() == Stage::Roast);
+    run(app, 20);
+    assert_eq!(
+        app.world().resource::<Bought>().0,
+        [GameCommand::ChooseLot(lot)]
+    );
 }
 
 fn game(app: &App) -> &GameState {
@@ -201,7 +233,7 @@ fn the_whole_loop_headless() {
     send(&mut app, StationRequest(at(Bench)));
     assert_eq!(camera(&app), at(Buy));
 
-    press(&mut app, GameCommand::ChooseLot(COLOMBIA));
+    buy(&mut app, COLOMBIA);
     assert_eq!(camera(&app), at(Roast));
     roast_to_bench(&mut app);
     bench_to_result(&mut app);
@@ -221,7 +253,8 @@ fn the_whole_loop_headless() {
     press(&mut app, GameCommand::ChangeLot);
     assert_eq!(camera(&app), at(Buy));
     assert_eq!(game(&app).batch(), None);
-    press(&mut app, GameCommand::ChooseLot(BRAZIL));
+    run(&mut app, 20);
+    buy(&mut app, BRAZIL);
     assert_eq!(app.world().resource::<CurrentLot>().0, BRAZIL);
     roast_to_bench(&mut app);
     assert_eq!(app.world().resource::<RoastCycle>().lot, BRAZIL);

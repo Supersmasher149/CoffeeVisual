@@ -125,6 +125,10 @@ fn rebalance_lighting(
     }
 }
 
+/// A jute sack, by the origin stencilled on it (the Buy station picks by it).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct SackPrint(pub &'static str);
+
 /// Parent of every room entity.
 #[derive(Component)]
 pub struct SceneryRoot;
@@ -721,6 +725,7 @@ fn spawn_props(commands: &mut Commands, meshes: &mut Assets<Mesh>, root: Entity,
     for (i, s) in props.sacks.iter().enumerate() {
         commands.spawn((
             Name::new(format!("Sack{i}")),
+            SackPrint(textures::PRINTS[s.print].origin),
             Mesh3d(sack_meshes[s.shape].clone()),
             MeshMaterial3d(a.sacks[s.print].clone()),
             s.transform,
