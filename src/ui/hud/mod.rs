@@ -515,6 +515,11 @@ fn redraw(
         air: controls.air.round() as u8,
         size,
     };
+    // A resized graph (the first layout settles over a few frames) is repainted at
+    // once: until then the old picture is stretched and no longer fits its labels.
+    if state.painted.as_ref().is_some_and(|p| p.size != size) {
+        state.gate.reset();
+    }
     if !state.gate.due(time.elapsed_secs(), shown.clone()) {
         return;
     }
@@ -665,4 +670,68 @@ fn redraw(
     stats.redraws += 1;
     stats.total_ms += ms;
     stats.max_ms = stats.max_ms.max(ms);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::roaster::{CameraMode, Station, StationRequest, smoke_app};
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    /// The picture is always the size of the space it is drawn in, also right after the
+    /// panel first appears, so it is never stretched against its labels.
+    #[test]
+    fn the_picture_fits_its_space_as_soon_as_the_panel_settles() {
+        let mut app = smoke_app(false);
+        // Quick frames, as headless runs have them: well inside the redraw interval.
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(1)));
+        for _ in 0..3 {
+            app.update();
+        }
+        app.world_mut()
+            .write_message(StationRequest(CameraMode::Station(Station::Roast)));
+        let mut shown = 0;
+        for _ in 0..4000 {
+            app.update();
+            let world = app.world_mut();
+            if world
+                .query_filtered::<&Node, With<HudPanel>>()
+                .single(world)
+                .unwrap()
+                .display
+                == Display::None
+            {
+                continue;
+            }
+            shown += 1;
+            // Two frames to be laid out, one more to follow.
+            if shown < 4 {
+                continue;
+            }
+            let area = world
+                .query_filtered::<&ComputedNode, With<GraphArea>>()
+                .single(world)
+                .unwrap()
+                .size()
+                .round()
+                .as_uvec2();
+            let image = world
+                .query_filtered::<&ImageNode, With<GraphImage>>()
+                .single(world)
+                .unwrap()
+                .image
+                .clone();
+            let picture = world
+                .resource::<Assets<Image>>()
+                .get(&image)
+                .unwrap()
+                .size();
+            assert_eq!(picture, area, "frame {shown} of the panel");
+            if shown > 40 {
+                break;
+            }
+        }
+        assert!(shown >= 4, "the panel appeared");
+    }
 }
