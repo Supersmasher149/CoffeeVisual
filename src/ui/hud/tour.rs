@@ -22,6 +22,9 @@ struct Tour {
     at: Vec<f32>,
     next: usize,
     frame: u32,
+    /// Frames since the beans settled and the camera landed. Headless frames are so
+    /// quick that either can outlast any fixed frame number.
+    calm: u32,
     started: bool,
     after_shot: Option<u32>,
     frames_ms: Vec<f32>,
@@ -75,6 +78,7 @@ pub(super) fn add(app: &mut App) {
         at: parse_at(&at),
         next: 0,
         frame: 0,
+        calm: 0,
         started: false,
         after_shot: None,
         frames_ms: Vec::new(),
@@ -109,7 +113,8 @@ fn run(
         return;
     }
     if !tour.started {
-        if frame == WARMUP + 30
+        tour.calm += 1;
+        if tour.calm == 30
             && let Some(dir) = &tour.dir
         {
             capture(
@@ -118,7 +123,7 @@ fn run(
                 format!("{dir}/hud_before.png"),
             );
         }
-        if frame >= WARMUP + 90 {
+        if tour.calm >= 90 {
             tour.started = true;
             actions.write(CycleAction::Next);
         }
