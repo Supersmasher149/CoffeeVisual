@@ -22,6 +22,7 @@ pub const HELP: [(&str, &[(&str, &str)]); 5] = [
             ("Tab", "next station"),
             ("P", "Photo mode (free camera)"),
             ("Any key", "skips a fly-over"),
+            ("Enter", "at the Bench: weigh, bag, done"),
         ],
     ),
     (

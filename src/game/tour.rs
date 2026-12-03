@@ -4,6 +4,7 @@
 //! state named, lets the camera land and the picture settle, and prints a `GAME_TOUR`
 //! line.
 
+use super::bench::{BenchDesk, BenchStep, STACK_MAX};
 use super::lot::{BRAZIL, COLOMBIA};
 use super::state::{GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{
@@ -20,6 +21,10 @@ enum Step {
     Station(Station),
     Machine(RoasterCommand),
     Speed(f32),
+    /// What Enter or a click on the scale does at the Bench.
+    Confirm,
+    /// Wait until the Bench waits for this step and its bags have all appeared.
+    Bench(BenchStep),
     /// Wait until the game and cycle match.
     Until(fn(&GameState, &RoastCycle) -> bool),
     /// The same, then hold the clock so the next shot shows that very moment.
@@ -46,10 +51,17 @@ fn script() -> Vec<Step> {
         Shot("05_cooling"),
         Until(|g, _| g.stage() == Stage::Bench),
         Shot("06_bench"),
-        Game(Weighed),
+        Confirm,
+        Bench(BenchStep::BagIt),
         Shot("07_weighed"),
-        Game(Bagged),
+        Confirm,
+        Bench(BenchStep::Done),
+        Shot("07b_bagged"),
+        Confirm,
         Shot("08_cupping"),
+        Station(self::Station::Room),
+        Shot("08b_room_after_done"),
+        Station(self::Station::Cupping),
         Game(Cupped),
         Shot("09_result"),
         Game(RoastAgain),
@@ -123,6 +135,7 @@ fn run(
     mut tour: ResMut<Tour>,
     mut out: Out,
     game: Res<GameState>,
+    mut desk: ResMut<BenchDesk>,
     cycle: Res<RoastCycle>,
     rig: Res<CameraRig>,
     settling: Res<BeanSettling>,
@@ -153,6 +166,22 @@ fn run(
         Step::Station(s) => drop(out.camera.write(StationRequest(CameraMode::Station(s)))),
         Step::Machine(c) => drop(out.machine.write(c)),
         Step::Speed(v) => drop(out.settings.write(SettingsRequest::Speed(v))),
+        Step::Confirm => {
+            if let Some(cmd) = desk.confirm(&game) {
+                out.game.write(cmd);
+            }
+        }
+        Step::Bench(wanted) => {
+            let full = desk.bags(&game).map_or(0, |b| b.count.min(STACK_MAX));
+            if desk.step(&game) != Some(wanted) || desk.stacked(&game) < full {
+                tour.waited += 1;
+                if tour.waited > PATIENCE {
+                    eprintln!("GAME_TOUR gave up at step {}", tour.at);
+                    out.exit.write(AppExit::error());
+                }
+                return;
+            }
+        }
         Step::Until(done) | Step::Moment(done) => {
             if !done(&game, &cycle) {
                 tour.waited += 1;

@@ -3,6 +3,8 @@
 //! - `lot.rs`: [`Lot`], one lot of green coffee (origin, moisture, density, first-crack
 //!   temperature, score) and the slice's two lots.
 //! - `thermal.rs`: [`ThermalModel`], [`Recipe`] and the recorded curve.
+//! - `bench.rs`: the Bench station's steps (weigh, bag, done), the scale's count-up, the
+//!   weight-loss verdict and the filled bags on the bench (slice task 9).
 //! - `brief.rs`: [`Brief`] and the slice's one fixed brief.
 //! - `quality.rs`: `roast_quality` (components, defects, the 0.6 cap), `cup_score`, tasting
 //!   notes and the advice line.
@@ -11,6 +13,7 @@
 //! - `plugin.rs`: [`GamePlugin`], which wires the state to the roast cycle and the cameras.
 //! - `tour.rs`: `COFFEEVISUAL_GAME_TOUR`, a headless walk of the loop with screenshots.
 
+pub mod bench;
 pub mod brief;
 pub mod lot;
 mod plugin;

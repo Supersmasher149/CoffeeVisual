@@ -21,7 +21,9 @@ To build a double-clickable app, make sure Python 3 is installed, then run `scri
 
 ## Playing
 
-The app opens as a hands-off demo. Click **Play the game** (top left) to play the loop: choose a lot of green coffee, roast it, weigh and bag it, cup it, then roast again or change lot. Stations open as their input arrives (a greyed tab says why when you point at it), and **Quit to demo** leaves. The Buy, Bench and Cupping stations and the result card are still placeholder panels.
+The app opens as a hands-off demo. Click **Play the game** (top left) to play the loop: choose a lot of green coffee, roast it, weigh and bag it, cup it, then roast again or change lot. Stations open as their input arrives (a greyed tab says why when you point at it), and **Quit to demo** leaves. The Buy and Cupping stations and the result card are still placeholder panels.
+
+At the **Bench** you close the batch in three confirms, each a button, `Enter` or a click on the scale: **Weigh** (the scale and the panel count up to the roasted weight, then show the weight loss and whether it is in the normal 12-20%), **Bag it** (340 g retail bags stack up on the bench, up to 12 of them; the panel gives the exact count and the grams left over) and **Done**, which takes you to the cupping tray. The bags stay on the bench until the next batch.
 
 - Aborting (`Esc`) while preheating keeps the beans; aborting or hitting the emergency stop while the beans roast throws that batch out and reloads the lot.
 - After the drop the roast is yours: aborting the cooling just sends it to the bench.
@@ -45,6 +47,7 @@ The control bar along the bottom has a button for every key below, and the strip
 | `Z` `X` `C` `V` `N` | Hopper gate, discharge gate, trier, drum motor, agitator motor |
 | `Space` | Emergency stop (stops drum and agitator, closes both gates) |
 | `Backspace` | Reset the machine to its startup state |
+| `Enter` (at the Bench station) | Weigh, bag, done: one step per press (a second press skips the scale's count-up) |
 | `Enter` | Start the roast, skip to the next phase (during the Roast phase this is the drop), or start a new roast after Done |
 | `Up` `Down` | Gas up / down by 5% |
 | `Right` `Left` | Airflow up / down by 5% |
