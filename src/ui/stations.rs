@@ -42,12 +42,13 @@ impl Plugin for StationTabsPlugin {
 }
 
 fn spawn_tabs(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
-    // A second row of the top-centre slot, under the progress strip.
+    // A second row of the top-centre slot, under the progress strip and clear of its
+    // gas / airflow line.
     let row = commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(MARGIN + 66.0),
+                top: Val::Px(MARGIN + 90.0),
                 left: Val::Px(0.0),
                 right: Val::Px(0.0),
                 justify_content: JustifyContent::Center,

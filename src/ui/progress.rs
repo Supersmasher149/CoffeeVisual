@@ -7,6 +7,7 @@
 
 use super::UiSlots;
 use super::style::*;
+use crate::game::{GameState, Stage};
 use crate::roaster::{
     RoastCycle, RoastEnd, RoastPhase, RoasterControls, Settings, format_clock, speed_label,
 };
@@ -74,6 +75,22 @@ pub fn status_line(
     }
 }
 
+/// What the strip says while the cycle is idle. The demo, and a game with its batch
+/// loaded at the machine, can start a roast; elsewhere in the game Enter does nothing,
+/// so it says what the next step is instead.
+pub fn idle_message(game: &GameState) -> &'static str {
+    if !game.playing() {
+        return IDLE_MESSAGE;
+    }
+    match game.stage() {
+        Stage::ChooseLot => "Next: pick a coffee at Buy",
+        Stage::Roast => IDLE_MESSAGE,
+        Stage::Bench => "Next: weigh and bag it",
+        Stage::Cup => "Next: cup the coffee",
+        Stage::Result => "Next: roast again or new lot",
+    }
+}
+
 /// Whether a segment counts as finished (marked) rather than current or upcoming.
 pub fn segment_finished(seg: RoastPhase, phase: RoastPhase) -> bool {
     let index = |p: RoastPhase| SEGMENTS.iter().position(|s| *s == p);
@@ -106,6 +123,11 @@ pub fn badge_glow(lit: bool, secs_since: f32) -> f32 {
     }
 }
 
+/// The strip's whole panel (the layout test checks nothing sits on it).
+#[derive(Component)]
+pub(super) struct StripPanel;
+#[derive(Component)]
+pub(super) struct IdleText;
 #[derive(Component)]
 struct SegFill(usize);
 #[derive(Component)]
@@ -161,7 +183,7 @@ impl Plugin for ProgressPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CrackState>()
             .add_systems(Startup, spawn_strip.after(super::spawn_root))
-            .add_systems(Update, (update_strip, animate_badge).chain());
+            .add_systems(Update, (update_strip, update_idle, animate_badge).chain());
     }
 }
 
@@ -169,6 +191,7 @@ fn spawn_strip(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
     let font = &*font;
     let outer = commands
         .spawn((
+            StripPanel,
             panel(Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
@@ -265,7 +288,7 @@ fn spawn_strip(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
         },
         Pickable::IGNORE,
         ChildOf(strip),
-        children![text(font, FONT_BODY, TEXT, IDLE_MESSAGE)],
+        children![(IdleText, text(font, FONT_BODY, TEXT, IDLE_MESSAGE))],
     ));
 
     // Timer.
@@ -476,6 +499,18 @@ fn update_strip(
     }
 }
 
+fn update_idle(game: Res<GameState>, mut idle: Query<&mut Text, With<IdleText>>) {
+    if !game.is_changed() {
+        return;
+    }
+    let want = idle_message(&game);
+    for mut t in &mut idle {
+        if t.0 != want {
+            want.clone_into(&mut t.0);
+        }
+    }
+}
+
 fn animate_badge(
     time: Res<Time<Real>>,
     crack: Res<CrackState>,
@@ -531,6 +566,23 @@ mod tests {
         );
         assert!(RoastEnd::TooLong.message().contains("limit"));
         assert_eq!(l(Done, true, false, None), "3x");
+    }
+
+    #[test]
+    fn the_idle_line_says_what_to_do_next() {
+        use crate::game::{COLOMBIA, GameCommand};
+        let mut game = GameState::default();
+        assert_eq!(idle_message(&game), "Ready — press Enter or Start");
+        game.apply(GameCommand::Play).unwrap();
+        assert_eq!(idle_message(&game), "Next: pick a coffee at Buy");
+        assert!(!game.may_start(), "so it must not offer Start");
+        game.apply(GameCommand::ChooseLot(COLOMBIA)).unwrap();
+        assert!(game.may_start());
+        assert_eq!(idle_message(&game), IDLE_MESSAGE);
+        game.apply(GameCommand::ChangeLot).unwrap();
+        assert_eq!(idle_message(&game), "Next: pick a coffee at Buy");
+        game.apply(GameCommand::Quit).unwrap();
+        assert_eq!(idle_message(&game), IDLE_MESSAGE);
     }
 
     #[test]

@@ -28,6 +28,8 @@ pub use settings::{
     step_in, thousands,
 };
 pub use shared::{PhysicsMode, RoastPhase};
+#[cfg(test)]
+pub use station::framing;
 pub use station::{CameraMode, CameraRig, ReduceMotion, Station, StationAccess, StationRequest};
 mod look;
 mod materials;

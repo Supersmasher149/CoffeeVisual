@@ -6,12 +6,13 @@
 //! [`RoasterCommand`], [`CameraView`]); there is no logic of its own beyond what
 //! lights up and what is greyed out.
 
+use super::hud::RoastHud;
 use super::style::*;
 use super::{UiPointer, UiSlots};
 use crate::roaster::DIAL_KEYS;
 use crate::roaster::{
-    BeanSettling, CameraView, CycleAction, CycleGate, RoastCycle, RoastPhase, RoasterCommand,
-    RoasterControls, Settings, SettingsRequest,
+    BeanSettling, CameraRig, CameraView, CycleAction, CycleGate, RoastCycle, RoastPhase,
+    RoasterCommand, RoasterControls, Settings, SettingsRequest,
 };
 use bevy::prelude::*;
 
@@ -35,6 +36,8 @@ pub enum BarAction {
     AirUp,
     /// `.`: pause and resume.
     Pause,
+    /// `M`: show or hide the roast graph.
+    Graph,
     View(CameraView),
 }
 
@@ -46,6 +49,8 @@ pub enum Dispatch {
     View(CameraView),
     /// Flip pause (the message depends on the current state, see `clicks`).
     TogglePause,
+    /// What the `M` key does where the camera is.
+    ToggleGraph,
 }
 
 impl BarAction {
@@ -78,6 +83,7 @@ impl BarAction {
             Self::AirUp => Dispatch::Roaster(DIAL_KEYS[2].1),
             Self::AirDown => Dispatch::Roaster(DIAL_KEYS[3].1),
             Self::Pause => Dispatch::TogglePause,
+            Self::Graph => Dispatch::ToggleGraph,
             Self::View(v) => Dispatch::View(v),
         }
     }
@@ -99,6 +105,7 @@ impl BarAction {
             Self::AirUp => "Right",
             Self::AirDown => "Left",
             Self::Pause => ".",
+            Self::Graph => "M",
             Self::View(CameraView::Front) => "F",
             Self::View(CameraView::Back) => "B",
             Self::View(CameraView::Left) => "L",
@@ -125,6 +132,7 @@ impl BarAction {
             Self::AirUp => "Air +",
             Self::AirDown => "Air -",
             Self::Pause => "Pause",
+            Self::Graph => "Graph",
             Self::View(CameraView::Front) => "Front",
             Self::View(CameraView::Back) => "Back",
             Self::View(CameraView::Left) => "Left",
@@ -259,6 +267,11 @@ fn spawn_bar(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
         ..default()
     });
     commands.spawn((text(font, FONT_SMALL, TEXT_DIM, "VIEW"), ChildOf(views)));
+    commands.spawn((
+        BarAction::Graph,
+        chip_button(font, BarAction::Graph.label(), BarAction::Graph.key()),
+        ChildOf(heat),
+    ));
     for v in CameraView::ALL {
         let action = BarAction::View(v);
         // Camera buttons are small: one line, the key beside the name.
@@ -279,25 +292,40 @@ fn update_states(
     settling: Res<BeanSettling>,
     settings: Res<Settings>,
     gate: Res<CycleGate>,
+    hud: Res<RoastHud>,
+    rig: Res<CameraRig>,
+    mut last_graph: Local<Option<(bool, bool)>>,
     mut last_phase: Local<Option<RoastPhase>>,
     mut buttons: Query<(&BarAction, &mut ButtonState, &Children)>,
     mut labels: Query<&mut Text, With<ButtonLabel>>,
 ) {
     let phase_changed = *last_phase != Some(cycle.phase);
+    // (lit, usable) of the Graph chip: it follows the camera as well as the switch.
+    let mode = rig.shown();
+    let graph = (hud.visible(mode, false), RoastHud::can_toggle(mode));
     if !controls.is_changed()
         && !phase_changed
         && !settling.is_changed()
         && !settings.is_changed()
         && !gate.is_changed()
+        && *last_graph == Some(graph)
     {
         return;
     }
     *last_phase = Some(cycle.phase);
+    *last_graph = Some(graph);
     for (action, mut state, children) in &mut buttons {
-        let want = ButtonState {
-            lit: action.lit_with(&controls, settings.paused),
-            enabled: action.enabled(cycle.phase, settling.0)
-                && (*action != BarAction::Next || gate.allows_next(cycle.phase)),
+        let want = if *action == BarAction::Graph {
+            ButtonState {
+                lit: graph.0,
+                enabled: graph.1,
+            }
+        } else {
+            ButtonState {
+                lit: action.lit_with(&controls, settings.paused),
+                enabled: action.enabled(cycle.phase, settling.0)
+                    && (*action != BarAction::Next || gate.allows_next(cycle.phase)),
+            }
         };
         if *state != want {
             *state = want;
@@ -313,6 +341,7 @@ fn update_states(
 }
 
 /// A press on an enabled button sends its message.
+#[allow(clippy::too_many_arguments)]
 fn clicks(
     buttons: Query<(&BarAction, &ButtonState, &Interaction), Changed<Interaction>>,
     mut ui: ResMut<UiPointer>,
@@ -321,6 +350,8 @@ fn clicks(
     mut views: MessageWriter<CameraView>,
     settings: Res<Settings>,
     mut requests: MessageWriter<SettingsRequest>,
+    mut hud: ResMut<RoastHud>,
+    rig: Res<CameraRig>,
 ) {
     for (action, state, interaction) in &buttons {
         if *interaction != Interaction::Pressed || !state.enabled {
@@ -332,6 +363,7 @@ fn clicks(
             Dispatch::Roaster(c) => drop(roaster.write(c)),
             Dispatch::View(v) => drop(views.write(v)),
             Dispatch::TogglePause => drop(requests.write(SettingsRequest::Pause(!settings.paused))),
+            Dispatch::ToggleGraph => hud.toggle(rig.shown()),
         };
     }
 }
@@ -383,6 +415,9 @@ mod tests {
             assert_eq!(action.key(), name, "{action:?}");
             assert_eq!(action.dispatch(), Dispatch::Roaster(cmd), "{action:?}");
         }
+        assert_eq!(BarAction::Graph.key(), "M");
+        assert_eq!(BarAction::Graph.dispatch(), Dispatch::ToggleGraph);
+        assert_eq!(crate::ui::hud::KEY, KeyCode::KeyM);
         assert_eq!(BarAction::Pause.key(), ".");
         assert_eq!(crate::roaster::PAUSE_KEY, KeyCode::Period);
         assert_eq!(BarAction::Pause.dispatch(), Dispatch::TogglePause);

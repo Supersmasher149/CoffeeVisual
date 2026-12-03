@@ -6,13 +6,17 @@
 //! No rules here: the panel is [`panel_model`] of the [`GameState`], and every button
 //! sends a [`GameCommand`].
 
+use super::hud::RoastHud;
 use super::style::*;
 use super::{UiPointer, UiSlots};
 use crate::game::{BAG_GRAMS, BRAZIL, COLOMBIA, GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{CameraMode, CameraRig, RoastPhase, Station, StationRequest};
 use bevy::prelude::*;
 
-const WIDTH: f32 = 290.0;
+pub(super) const WIDTH: f32 = 290.0;
+/// Distance from the top of the screen of the panel, on either side: below the
+/// progress strip, which is wide enough at 1280x720 to run under the panel's corner.
+pub(super) const PANEL_TOP: f32 = super::hud::TOP;
 /// Seconds a "closed" hint stays after a key or a refused request.
 const HINT_SECS: f32 = 3.0;
 
@@ -67,7 +71,9 @@ pub fn panel_model(game: &GameState) -> Option<PanelModel> {
             if game.step() == RoastStep::Loaded {
                 buttons.push(("Change lot".to_owned(), GameCommand::ChangeLot));
             }
-            (format!("Roast batch {number}: {origin}"), "Roast HUD")
+            // The roast HUD (`hud/`) is this station's real UI; the panel keeps the
+            // instructions and buttons.
+            (format!("Roast batch {number}: {origin}"), "")
         }
         Stage::Bench => {
             match batch.and_then(|b| b.roast.as_ref().map(|r| (b, r))) {
@@ -138,16 +144,55 @@ pub fn hint_for(game: &GameState, station: Station) -> Option<String> {
 #[derive(Component)]
 struct PlayButton;
 
+/// Where the panel sits: below the progress strip, on the right or, while the roast
+/// graph has that side, on the left.
+fn dodge_hud(
+    mut commands: Commands,
+    hud: Res<RoastHud>,
+    rig: Res<CameraRig>,
+    slots: Res<UiSlots>,
+    mut root: Query<(Entity, &mut Node, &ChildOf), With<PanelRoot>>,
+) {
+    let aside = hud.visible(rig.shown(), false);
+    for (entity, mut node, parent) in &mut root {
+        let slot = if aside {
+            slots.top_left
+        } else {
+            slots.top_right
+        };
+        if parent.parent() != slot {
+            commands.entity(entity).insert(ChildOf(slot));
+            *node = panel_place(aside);
+        }
+    }
+}
+
+fn panel_place(aside: bool) -> Node {
+    let (left, right) = if aside {
+        (Val::Px(0.0), Val::Auto)
+    } else {
+        (Val::Auto, Val::Px(0.0))
+    };
+    Node {
+        position_type: PositionType::Absolute,
+        top: Val::Px(PANEL_TOP - MARGIN),
+        left,
+        right,
+        width: Val::Px(WIDTH),
+        ..default()
+    }
+}
+
 /// Holds the panel; rebuilt when the model changes.
 #[derive(Component)]
-struct PanelRoot;
+pub(super) struct PanelRoot;
 
 /// A panel button and what it sends.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct GameButton(pub GameCommand);
 
 #[derive(Component)]
-struct HintBox;
+pub(super) struct HintBox;
 
 #[derive(Component)]
 struct HintText;
@@ -157,7 +202,7 @@ pub struct GamePanelPlugin;
 impl Plugin for GamePanelPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn.after(super::spawn_root))
-            .add_systems(Update, (clicks, rebuild, show_hint));
+            .add_systems(Update, (clicks, rebuild, dodge_hud, show_hint));
     }
 }
 
@@ -182,16 +227,10 @@ fn spawn(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>, rig: Re
             chip_button(&font, "Play the game", "→"),
         )],
     ));
-    // Under the gear button, on the right.
+    // On the right, below the progress strip.
     commands.spawn((
         PanelRoot,
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(48.0),
-            right: Val::Px(0.0),
-            width: Val::Px(WIDTH),
-            ..default()
-        },
+        panel_place(false),
         Pickable::IGNORE,
         ChildOf(slots.top_right),
     ));
@@ -200,7 +239,7 @@ fn spawn(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>, rig: Re
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(MARGIN + 112.0),
+                top: Val::Px(MARGIN + 148.0),
                 left: Val::Px(0.0),
                 right: Val::Px(0.0),
                 justify_content: JustifyContent::Center,
@@ -262,12 +301,14 @@ fn rebuild(
     let line = |commands: &mut Commands, size: f32, color: Color, s: String| {
         commands.spawn((text(&font, size, color, s), ChildOf(body)));
     };
-    line(
-        &mut commands,
-        FONT_SMALL,
-        TEXT_DIM,
-        format!("PLACEHOLDER until the {}", model.replaced_by),
-    );
+    if !model.replaced_by.is_empty() {
+        line(
+            &mut commands,
+            FONT_SMALL,
+            TEXT_DIM,
+            format!("PLACEHOLDER until the {}", model.replaced_by),
+        );
+    }
     line(&mut commands, FONT_BODY + 1.0, TEXT, model.title);
     if let Some(n) = model.notice {
         line(&mut commands, FONT_BODY - 1.0, ACCENT, n.to_owned());
@@ -383,7 +424,8 @@ mod tests {
             for (label, cmd) in &m.buttons {
                 assert!(game.check(*cmd).is_ok(), "{label} is refused");
             }
-            assert!(m.replaced_by.len() > 3);
+            let roast = game.stage() == Stage::Roast;
+            assert_eq!(m.replaced_by.is_empty(), roast);
             m
         };
         assert_eq!(check(&game).buttons.len(), 2);

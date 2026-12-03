@@ -55,6 +55,7 @@ pub const HELP: [(&str, &[(&str, &str)]); 5] = [
             ("Right Left", "airflow up / down (5%)"),
             ("Knobs", "drag or scroll: gas / airflow"),
             (".", "pause / resume"),
+            ("M", "roast graph show / hide"),
             ("[ ]", "slower / faster: 1x 3x 6x 12x"),
             ("Esc", "abort (emergency stop)"),
         ],
@@ -320,6 +321,7 @@ mod tests {
             "Right Left",
             ".",
             "[ ]",
+            "M",
             "Esc",
             "F3",
             "H",
@@ -356,6 +358,12 @@ mod tests {
             crate::roaster::SPEED_KEYS,
             (KeyCode::BracketLeft, KeyCode::BracketRight)
         );
+    }
+
+    #[test]
+    fn the_graph_key_matches_the_binding() {
+        assert_eq!(crate::ui::hud::KEY, KeyCode::KeyM);
+        assert!(keys().contains(&"M"));
     }
 
     #[test]
