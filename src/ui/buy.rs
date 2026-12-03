@@ -507,8 +507,8 @@ type Lit = HashMap<(AssetId<StandardMaterial>, Glow), Handle<StandardMaterial>>;
 
 fn emissive(glow: Glow) -> LinearRgba {
     match glow {
-        Glow::Picked => LinearRgba::rgb(1.5, 0.85, 0.18),
-        Glow::Hover => LinearRgba::rgb(0.45, 0.45, 0.45),
+        Glow::Picked => LinearRgba::rgb(7.0, 3.4, 0.4),
+        Glow::Hover => LinearRgba::rgb(2.0, 2.2, 2.6),
         Glow::Off => LinearRgba::BLACK,
     }
 }
