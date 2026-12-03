@@ -11,7 +11,7 @@
 use super::bench::{BenchDesk, BenchStep, STACK_MAX};
 use super::buy::BuyInput;
 use super::cupping::CupAction;
-use super::day::{CONFIRM_AFTER, DayLog};
+use super::day::{CONFIRM_AFTER, CONFIRM_WITHIN, DayLog};
 use super::lot::{BRAZIL, COLOMBIA, Lot};
 use super::result::{CardGate, ResultAction};
 use super::room::RoomInput;
@@ -143,6 +143,9 @@ fn script() -> Vec<Step> {
         Shot("11b_room_two_cupped_one_scrapped"),
         Room(RoomInput::EndDay),
         Shot("11c_end_day_asked"),
+        // The shot may take longer than the question stands: ask again.
+        Rest(CONFIRM_WITHIN + 0.5),
+        Room(RoomInput::EndDay),
         Rest(CONFIRM_AFTER + 0.1),
         Room(RoomInput::EndDay),
         Shot("11d_day_ended"),
@@ -266,6 +269,9 @@ fn room_script() -> Vec<Step> {
         Station(At::Room),
         Room(RoomInput::EndDay),
         Shot("room_end_day_asked"),
+        // The shot may take longer than the question stands: ask again.
+        Step::Rest(CONFIRM_WITHIN + 0.5),
+        Room(RoomInput::EndDay),
         Step::Rest(CONFIRM_AFTER + 0.1),
         Room(RoomInput::EndDay),
         Shot("room_day_ended"),
@@ -391,7 +397,8 @@ fn run(
         }
         Step::Machine(c) => drop(out.machine.write(c)),
         Step::Rest(secs) => {
-            tour.rested += time.delta_secs();
+            // As the game counts it, so a slow frame is not taken for a pause.
+            tour.rested += time.delta_secs().min(0.1);
             if tour.rested < secs {
                 return;
             }
