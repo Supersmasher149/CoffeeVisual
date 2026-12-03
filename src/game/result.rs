@@ -5,7 +5,7 @@
 
 use super::bench::{WeighIn, bags_line};
 use super::lot::Lot;
-use super::quality::{Defect, DefectKind, QualityReport, fmt_time};
+use super::quality::{Defect, QualityReport, fmt_time};
 use super::state::{GameCommand, GameState, PastCup, Stage};
 use super::thermal::CurveSample;
 use bevy::prelude::{Message, Resource};
@@ -147,15 +147,9 @@ fn previous_line(p: PastCup, now: f32) -> String {
 }
 
 fn quality_line(q: &QualityReport) -> String {
-    let cap = if q.capped {
-        let why = if q.has(DefectKind::Baked) {
-            "baked"
-        } else {
-            "underdeveloped"
-        };
-        format!(" (capped: {why})")
-    } else {
-        String::new()
+    let cap = match q.capped_by {
+        Some(kind) => format!(" (capped: {})", kind.label().to_lowercase()),
+        None => String::new(),
     };
     format!("Roast quality {:.0}%{cap}", q.total * 100.0)
 }
@@ -416,6 +410,11 @@ mod tests {
             c.ended
         );
         assert!(c.ended.ends_with("235 °C."), "{}", c.ended);
+        assert!(
+            c.defects.iter().any(|d| d.starts_with("Over-roasted: ")),
+            "{c:?}"
+        );
+        assert!(c.advice.starts_with("Far too much heat"), "{}", c.advice);
         assert!(!c.clean);
     }
 
@@ -428,6 +427,19 @@ mod tests {
             "{}",
             c.ended
         );
+        assert!(
+            c.defects[0].starts_with("Stalled: No first crack by 12:00"),
+            "{c:?}"
+        );
+        assert!(c.defects[1].starts_with("Over-roasted: "), "{c:?}");
+        assert!(
+            c.quality.ends_with("(capped: over-roasted)"),
+            "{}",
+            c.quality
+        );
+        assert!(c.advice.starts_with("Give more gas"), "{}", c.advice);
+        assert!(!c.notes.contains("sweet"), "{}", c.notes);
+        assert!(c.score.parse::<f32>().unwrap() < 79.0, "{}", c.score);
     }
 
     /// The long text the layout has to hold: the worst roasts say a lot.
@@ -438,7 +450,7 @@ mod tests {
             assert!(c.advice.chars().count() <= 120, "{}", c.advice);
             assert!(c.ended.chars().count() <= 90, "{}", c.ended);
             assert!(c.notes.chars().count() <= 130, "{}", c.notes);
-            assert!(c.defects.len() <= 4);
+            assert!(c.defects.len() <= 5);
             for d in &c.defects {
                 assert!(d.chars().count() <= 110, "{d}");
             }

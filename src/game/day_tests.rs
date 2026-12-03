@@ -231,6 +231,7 @@ fn the_six_scripted_roasts() {
         ("baked", Some(DefectKind::Baked)),
         ("underdeveloped", Some(DefectKind::Underdeveloped)),
         ("scorched", Some(DefectKind::Scorching)),
+        ("timed_out", Some(DefectKind::OverRoasted)),
     ];
     for s in scenarios() {
         let mut game = s.poured();

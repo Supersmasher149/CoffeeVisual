@@ -28,6 +28,8 @@ pub mod brief;
 pub mod buy;
 pub mod cupping;
 pub mod day;
+#[cfg(test)]
+mod long_roasts;
 pub mod lot;
 pub(crate) mod plugin;
 #[allow(dead_code)] // some readings are for the station tasks

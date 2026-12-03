@@ -248,6 +248,9 @@ pub fn paint(canvas: &mut Canvas, size: Vec2, scene: &Scene) -> Vec<Label> {
             DefectKind::Scorching => "! scorch",
             DefectKind::Baked => "! crash",
             DefectKind::Flick => "! flick",
+            DefectKind::OverRoasted => "! over-roast",
+            DefectKind::OverDeveloped => "! too long",
+            DefectKind::Stalled => "! stalled",
             // The strip names it; there is no moment on the curve to point at.
             DefectKind::Underdeveloped => continue,
         };

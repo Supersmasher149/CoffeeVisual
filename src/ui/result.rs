@@ -648,9 +648,11 @@ impl Builder<'_, '_, '_> {
         self.para(column, FACTS_COLUMN, BODY, TEXT, &card.bags);
         self.rule(column);
         self.para(column, FACTS_COLUMN, BODY, TEXT, &card.notes);
+        // A roast with everything wrong has five of them: smaller, so the card still fits.
+        let size = if card.defects.len() > 4 { SMALL } else { BODY };
         for d in &card.defects {
             let colour = if card.clean { DONE } else { WARN };
-            self.para(column, FACTS_COLUMN, BODY, colour, d);
+            self.para(column, FACTS_COLUMN, size, colour, d);
         }
     }
 
