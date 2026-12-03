@@ -1,13 +1,19 @@
 //! Headless end-to-end walks of the loop in the real app (renderer off, as in the
-//! smoke tests): the placeholder buttons are pressed, the roast cycle runs at 48x, and
+//! smoke tests): the on-screen buttons are pressed, the roast cycle runs at 48x, and
 //! the gates, cameras and hand-over data are checked on the way.
 
+use super::bench::{BenchDesk, BenchStep, STACK_MAX};
 use super::{BRAZIL, COLOMBIA, GameCommand, GameState, Notice, RoastStep, Stage};
 use crate::roaster::{
     BeanSettling, CameraMode, CameraRig, CurrentLot, CycleAction, RoastCycle, RoastPhase,
     RoasterCommand, SettingsRequest, Station, StationAccess, StationRequest, smoke_app,
 };
-use crate::ui::GameButton;
+use crate::scenery::SceneryRequest;
+use crate::scenery::bench_station::{BenchProps, ScalePad, StackBag};
+use crate::ui::{BenchButton, BenchInput, GameButton};
+use bevy::input::InputSystems;
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::picking::PickingSystems;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use std::time::Duration;
@@ -70,6 +76,34 @@ fn press(app: &mut App, cmd: GameCommand) {
     run(app, 4);
 }
 
+/// Presses a button of the Bench panel.
+fn press_bench(app: &mut App, button: BenchButton) {
+    let found: Vec<Entity> = app
+        .world_mut()
+        .query::<(Entity, &BenchButton)>()
+        .iter(app.world())
+        .filter(|(_, b)| **b == button)
+        .map(|(e, _)| e)
+        .collect();
+    assert_eq!(found.len(), 1, "one button for {button:?}");
+    app.world_mut().resource_mut::<ToPress>().0 = Some(found[0]);
+    run(app, 4);
+}
+
+fn bench_step(app: &App) -> Option<BenchStep> {
+    let w = app.world();
+    w.resource::<BenchDesk>().step(w.resource::<GameState>())
+}
+
+/// How many `C` entities are not hidden.
+fn count_shown<C: Component>(app: &mut App) -> usize {
+    app.world_mut()
+        .query_filtered::<&Visibility, With<C>>()
+        .iter(app.world())
+        .filter(|v| **v != Visibility::Hidden)
+        .count()
+}
+
 fn game(app: &App) -> &GameState {
     app.world().resource::<GameState>()
 }
@@ -129,6 +163,15 @@ fn roast_to_bench(app: &mut App) {
 fn bench_to_result(app: &mut App) {
     use Station::*;
     press(app, GameCommand::Weighed);
+    until(app, "the weight", |a| {
+        bench_step(a) == Some(BenchStep::BagIt)
+    });
+    run(app, 2);
+    press_bench(app, BenchButton::BagIt);
+    assert_eq!(bench_step(app), Some(BenchStep::Done));
+    assert_eq!(game(app).stage(), Stage::Bench, "the bags are seen first");
+    run(app, 12);
+    assert_eq!(count_shown::<StackBag>(app), STACK_MAX as usize);
     press(app, GameCommand::Bagged);
     assert_eq!(open(app), [Cupping, Room]);
     assert_eq!(camera(app), at(Cupping));
@@ -260,4 +303,181 @@ fn photo_mode_is_left_alone() {
     until(&mut app, "the bench", |a| game(a).stage() == Stage::Bench);
     run(&mut app, 40);
     assert_eq!(camera(&app), CameraMode::Photo);
+}
+
+/// The scale under a stand-in for the mouse: `on` keeps the pointer on it.
+#[derive(Resource, Default)]
+struct OnScale(bool);
+
+fn hover_scale(on: Res<OnScale>, mut input: ResMut<BenchInput>) {
+    if on.0 {
+        input.over_scale = true;
+    }
+}
+
+#[derive(Resource, Default)]
+struct ToKey(Option<KeyCode>);
+
+#[derive(Resource, Default)]
+struct ToMouse(Option<bool>);
+
+fn inject(
+    mut next_key: ResMut<ToKey>,
+    mut next_mouse: ResMut<ToMouse>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+) {
+    if let Some(code) = next_key.0.take() {
+        keys.release(code);
+        keys.clear();
+        keys.press(code);
+    }
+    match next_mouse.0.take() {
+        Some(true) => mouse.press(MouseButton::Left),
+        Some(false) => mouse.release(MouseButton::Left),
+        None => {}
+    }
+}
+
+fn tap(app: &mut App, code: KeyCode) {
+    app.world_mut().resource_mut::<ToKey>().0 = Some(code);
+    run(app, 1);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(code);
+    run(app, 3);
+}
+
+fn click_scale(app: &mut App) {
+    app.world_mut().resource_mut::<ToMouse>().0 = Some(true);
+    run(app, 1);
+    app.world_mut().resource_mut::<ToMouse>().0 = Some(false);
+    run(app, 4);
+}
+
+fn bench_app() -> App {
+    let mut app = start();
+    app.init_resource::<OnScale>()
+        .init_resource::<ToKey>()
+        .init_resource::<ToMouse>()
+        .init_resource::<Dragging>()
+        .add_systems(
+            PreUpdate,
+            (
+                (inject, drag)
+                    .after(InputSystems)
+                    .before(PickingSystems::Hover),
+                hover_scale.after(crate::ui::BenchTrack),
+            ),
+        );
+    app
+}
+
+fn to_the_bench(app: &mut App) {
+    send(app, GameCommand::Play);
+    send(app, GameCommand::ChooseLot(COLOMBIA));
+    send(app, CycleAction::Next);
+    until(app, "the bench", |a| game(a).stage() == Stage::Bench);
+}
+
+fn landed(app: &mut App) {
+    // A request made last frame starts its flight in this one.
+    run(app, 2);
+    until(app, "the camera", |a| {
+        !a.world().resource::<CameraRig>().flying()
+    });
+    run(app, 2);
+}
+
+#[test]
+fn enter_and_the_scale_confirm_only_at_the_bench() {
+    let mut app = bench_app();
+    // The demo has nothing of the Bench station in the room.
+    run(&mut app, 5);
+    assert_eq!(count_shown::<BenchProps>(&mut app), 0);
+    to_the_bench(&mut app);
+    run(&mut app, 2);
+    assert!(app.world().resource::<CameraRig>().flying());
+    // The Enter that lands the fly-over weighs nothing, nor does the click.
+    tap(&mut app, KeyCode::Enter);
+    assert!(!app.world().resource::<CameraRig>().flying());
+    assert_eq!(bench_step(&app), Some(BenchStep::Weigh));
+    send(&mut app, StationRequest(at(Station::Room)));
+    app.world_mut().resource_mut::<OnScale>().0 = true;
+    click_scale(&mut app);
+    assert_eq!(
+        bench_step(&app),
+        Some(BenchStep::Weigh),
+        "landed, not weighed"
+    );
+    // Not at another station.
+    landed(&mut app);
+    tap(&mut app, KeyCode::Enter);
+    click_scale(&mut app);
+    assert_eq!(bench_step(&app), Some(BenchStep::Weigh));
+    send(&mut app, StationRequest(at(Station::Bench)));
+    landed(&mut app);
+    assert_eq!(count_shown::<ScalePad>(&mut app), 1);
+    assert_eq!(count_shown::<StackBag>(&mut app), 0);
+    // A drag across the scale is not a click.
+    app.world_mut().resource_mut::<ToMouse>().0 = Some(true);
+    run(&mut app, 1);
+    app.world_mut().resource_mut::<Dragging>().0 = true;
+    run(&mut app, 2);
+    app.world_mut().resource_mut::<Dragging>().0 = false;
+    app.world_mut().resource_mut::<ToMouse>().0 = Some(false);
+    run(&mut app, 3);
+    assert_eq!(bench_step(&app), Some(BenchStep::Weigh));
+    // Click: weigh. Enter: skip the count. Enter: bag. Click: done.
+    click_scale(&mut app);
+    assert!(game(&app).batch().unwrap().weighed);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(bench_step(&app), Some(BenchStep::BagIt));
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(bench_step(&app), Some(BenchStep::Done));
+    run(&mut app, 12);
+    assert_eq!(count_shown::<StackBag>(&mut app), STACK_MAX as usize);
+    click_scale(&mut app);
+    assert_eq!(game(&app).stage(), Stage::Cup);
+    assert_eq!(phase(&app), RoastPhase::Done, "the machine is left alone");
+    // The stack stays until the next batch.
+    assert_eq!(count_shown::<StackBag>(&mut app), STACK_MAX as usize);
+    press(&mut app, GameCommand::Cupped);
+    press(&mut app, GameCommand::RoastAgain);
+    run(&mut app, 3);
+    assert_eq!(count_shown::<StackBag>(&mut app), 0);
+    // Quit takes the props out of the room again.
+    send(&mut app, GameCommand::Quit);
+    assert_eq!(count_shown::<BenchProps>(&mut app), 0);
+}
+
+#[derive(Resource, Default)]
+struct Dragging(bool);
+
+fn drag(dragging: Res<Dragging>, mut motion: ResMut<AccumulatedMouseMotion>) {
+    if dragging.0 {
+        motion.delta = Vec2::new(40.0, 0.0);
+    }
+}
+
+#[test]
+fn the_bench_works_with_the_scenery_off() {
+    let mut app = bench_app();
+    send(&mut app, SceneryRequest(false));
+    to_the_bench(&mut app);
+    landed(&mut app);
+    assert_eq!(count_shown::<BenchProps>(&mut app), 0);
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::Enter);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(bench_step(&app), Some(BenchStep::Done));
+    // Switched on mid-way, the stack is there.
+    send(&mut app, SceneryRequest(true));
+    run(&mut app, 12);
+    assert_eq!(count_shown::<StackBag>(&mut app), STACK_MAX as usize);
+    // Quit between Bag it and Done leaves nothing behind.
+    send(&mut app, GameCommand::Quit);
+    send(&mut app, GameCommand::Play);
+    run(&mut app, 5);
+    assert_eq!(count_shown::<StackBag>(&mut app), 0);
 }

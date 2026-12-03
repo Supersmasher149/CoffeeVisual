@@ -10,7 +10,7 @@
 //! - bottom centre: the control bar ([`UiSlots::bottom_centre`])
 //! - bottom right: the FPS counter (`F3`)
 //! - the game's Play button, placeholder panel and closed-station hint
-//!   (`game_panel.rs`)
+//!   (`game_panel.rs`); the Bench stage's panel in the same place (`bench.rs`)
 //!
 //! # Adding a panel or button (for example a settings pop-up)
 //!
@@ -30,6 +30,9 @@
 //!
 //! Keep text writes to when values change, never every frame.
 
+mod bench;
+#[cfg(test)]
+pub use bench::{BenchButton, BenchInput, BenchTrack};
 mod controlbar;
 mod game_panel;
 mod help;
@@ -88,6 +91,7 @@ impl Plugin for UiPlugin {
                 settings::SettingsPlugin,
                 stations::StationTabsPlugin,
                 game_panel::GamePanelPlugin,
+                bench::BenchUiPlugin,
                 hud::HudPlugin,
             ))
             .add_systems(Startup, spawn_root)

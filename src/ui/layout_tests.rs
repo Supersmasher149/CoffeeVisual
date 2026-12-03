@@ -1,11 +1,17 @@
 //! The top of the screen as Bevy really lays it out (the headless app, renderer off):
 //! the progress strip, the station tabs under it, and the panels and hint around them.
 
+use super::UiSlots;
+use super::bench::BenchRoot;
 use super::game_panel::{HintBox, PanelRoot};
 use super::progress::{IdleText, StripPanel, idle_message};
 use super::stations::StationTab;
-use crate::game::{GameCommand, GameState};
-use crate::roaster::{CameraMode, HeadlessTarget, Station, StationRequest, smoke_app};
+use crate::game::bench::tests::at_the_bench;
+use crate::game::bench::{BenchDesk, BenchStep};
+use crate::game::{COLOMBIA, GameCommand, GameState};
+use crate::roaster::{
+    CameraMode, HeadlessTarget, Station, StationAccess, StationRequest, framing, smoke_app,
+};
 use bevy::prelude::*;
 use bevy::render::render_resource::Extent3d;
 use bevy::ui::UiGlobalTransform;
@@ -74,7 +80,7 @@ fn the_station_tabs_sit_clear_under_the_strip() {
             );
             app.world_mut().write_message(GameCommand::Play);
             app.world_mut()
-                .write_message(GameCommand::ChooseLot(crate::game::COLOMBIA));
+                .write_message(GameCommand::ChooseLot(COLOMBIA));
             for _ in 0..3 {
                 app.update();
             }
@@ -149,4 +155,80 @@ fn the_strip_follows_the_game() {
     // One line of the strip, not two.
     let (strip, tabs) = strip_and_tabs(&mut app);
     assert!(tabs.min.y >= strip.max.y);
+}
+
+/// Where the Bench camera draws a world point on a `w` x `h` screen.
+fn on_screen(p: Vec3, w: u32, h: u32) -> Vec2 {
+    let pose = framing(Station::Bench);
+    let view = Transform::from_translation(pose.eye()).looking_at(pose.focus, Vec3::Y);
+    let local = view.to_matrix().inverse().transform_point3(p);
+    let half = (pose.fov / 2.0).tan() * -local.z;
+    let ndc = Vec2::new(local.x / (half * w as f32 / h as f32), local.y / half);
+    Vec2::new(
+        (ndc.x + 1.0) / 2.0 * w as f32,
+        (1.0 - ndc.y) / 2.0 * h as f32,
+    )
+}
+
+#[test]
+fn the_bench_panel_covers_neither_the_chrome_nor_the_scale_and_bags() {
+    for (w, h) in [(1280, 720), (1920, 1080)] {
+        let mut app = app_at(w, h);
+        app.world_mut().write_message(GameCommand::Play);
+        app.update();
+        app.insert_resource(at_the_bench(COLOMBIA));
+        app.world_mut().resource_mut::<StationAccess>().open[Station::Bench.index()] = true;
+        app.world_mut()
+            .write_message(StationRequest(CameraMode::Station(Station::Bench)));
+        for _ in 0..30 {
+            app.update();
+        }
+        // The fullest panel: weighed and bagged.
+        for _ in 0..4 {
+            let game = app.world().resource::<GameState>().clone();
+            let mut desk = *app.world().resource::<BenchDesk>();
+            if desk.step(&game) == Some(BenchStep::Done) {
+                break;
+            }
+            if let Some(cmd) = desk.confirm(&game) {
+                app.world_mut().write_message(cmd);
+            }
+            app.insert_resource(desk);
+            for _ in 0..20 {
+                app.update();
+            }
+        }
+        let (strip, tabs) = strip_and_tabs(&mut app);
+        let panel = only::<BenchRoot>(&mut app);
+        assert!(panel.height() > 200.0, "shown: {panel:?}");
+        let bottom = app.world().resource::<UiSlots>().bottom_centre;
+        let bar = app.world().get::<Children>(bottom).unwrap()[0];
+        let bar = rect_of(&mut app, bar);
+        for (name, o) in [("strip", strip), ("tabs", tabs), ("control bar", bar)] {
+            assert!(
+                panel.intersect(o).is_empty(),
+                "at {w}x{h} the panel {panel:?} covers the {name} {o:?}"
+            );
+        }
+        let head = crate::scenery::bench_station::head();
+        let mut points: Vec<Vec3> = [
+            (-0.135, 0.05),
+            (0.135, 0.05),
+            (-0.135, -0.05),
+            (0.135, -0.05),
+        ]
+        .map(|(x, y)| head.transform_point(Vec3::new(x, y, 0.012)))
+        .to_vec();
+        for i in 0..crate::game::bench::STACK_MAX {
+            let t = crate::scenery::bench_station::stack_slot(i).translation;
+            points.extend([t + Vec3::Y * 0.1, t - Vec3::Y * 0.09]);
+        }
+        for p in points {
+            let at = on_screen(p, w, h);
+            assert!(
+                at.y > tabs.max.y && at.y < bar.min.y && at.x > 0.0 && at.x < panel.min.x,
+                "at {w}x{h} {p} is drawn at {at}, under the chrome (panel {panel:?})"
+            );
+        }
+    }
 }

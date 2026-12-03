@@ -154,11 +154,11 @@ pub struct Bags {
 impl Bags {
     /// Full [`BAG_GRAMS`] bags from `kg` of roasted coffee, and the grams left.
     pub fn from_kg(kg: f32) -> Self {
-        let grams = if kg.is_finite() { kg.max(0.0) } else { 0.0 } * 1000.0;
-        let count = (grams / BAG_GRAMS).floor();
+        // Whole grams first, so the remainder never rounds up to a full bag.
+        let grams = (if kg.is_finite() { kg.max(0.0) } else { 0.0 } * 1000.0).round() as u32;
         Self {
-            count: count as u32,
-            left_over_g: (grams - count * BAG_GRAMS).round() as u32,
+            count: grams / BAG_GRAMS as u32,
+            left_over_g: grams % BAG_GRAMS as u32,
         }
     }
 }

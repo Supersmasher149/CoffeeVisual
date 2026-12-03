@@ -12,6 +12,7 @@
 //! The brick textures are in `roaster/textures.rs` and are only built when the room
 //! is first switched on.
 
+pub(crate) mod bench_station;
 pub(crate) mod extras;
 mod geom;
 mod pallet;
@@ -37,6 +38,7 @@ impl Plugin for ScenePlugin {
             std::env::var("COFFEEVISUAL_SCENERY").ok().as_deref(),
         )))
         .add_message::<SceneryRequest>()
+        .add_plugins(bench_station::BenchScenePlugin)
         .add_systems(
             Update,
             (
@@ -126,6 +128,14 @@ fn rebalance_lighting(
 /// Parent of every room entity.
 #[derive(Component)]
 pub struct SceneryRoot;
+
+/// The display bags' shared mesh and kraft material, for the Bench station's filled
+/// bags (so they batch with them).
+#[derive(Resource)]
+struct RetailBag {
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+}
 
 /// Materials, built the first time the room is shown.
 #[derive(Resource, Clone)]
@@ -737,6 +747,10 @@ fn spawn_extras(commands: &mut Commands, meshes: &mut Assets<Mesh>, root: Entity
         );
     }
     let bag = meshes.add(crate::bag::coffee_bag_mesh(40, 28));
+    commands.insert_resource(RetailBag {
+        mesh: bag.clone(),
+        material: a.extra[extras::Mat::Bag0 as usize].clone(),
+    });
     for p in bags {
         commands.spawn((
             Name::new(p.name),

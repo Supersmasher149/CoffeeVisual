@@ -7,6 +7,7 @@
 //! first [`StationRequest`]), so looking around the stations in the demo never closes
 //! one or resets a running roast by surprise.
 
+use super::bench::BenchDesk;
 use super::state::{Effect, GameCommand, GameState};
 use crate::roaster::{
     CameraMode, CameraRig, CurrentLot, CycleAction, CycleDrive, CycleGate, RoastCycle,
@@ -20,12 +21,14 @@ pub struct GamePlugin;
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameState>()
+            .init_resource::<BenchDesk>()
             .add_message::<GameCommand>()
             .add_systems(
                 Update,
                 (
                     take_commands.before(CycleDrive),
                     watch_cycle.after(CycleDrive),
+                    run_bench.after(take_commands).after(watch_cycle),
                 ),
             );
         super::tour::add(app);
@@ -84,6 +87,14 @@ fn take_commands(
             world.carry_out(&game, effect);
         }
     }
+}
+
+/// The Bench's count-up and bag filling, in real time (they are not part of the
+/// roast, so game speed and pause leave them alone).
+fn run_bench(time: Res<Time<Real>>, game: Res<GameState>, mut desk: ResMut<BenchDesk>) {
+    let mut next = *desk;
+    next.advance(&game, time.delta_secs().min(0.1));
+    desk.set_if_neq(next);
 }
 
 fn watch_cycle(

@@ -1,7 +1,7 @@
 //! PLACEHOLDER game UI (slice task 7): a Play button, one small panel with confirm
 //! buttons that walk the loop, and the hint that says why a station is closed. The
-//! Buy, Bench, Cupping stations and the result card (slice tasks 8 to 11) replace the
-//! panel; Play and the hint stay.
+//! Buy and Cupping stations and the result card (slice tasks 8, 10, 11) replace the
+//! panel; Play and the hint stay. The Bench station is `bench.rs`.
 //!
 //! No rules here: the panel is [`panel_model`] of the [`GameState`], and every button
 //! sends a [`GameCommand`].
@@ -75,24 +75,8 @@ pub fn panel_model(game: &GameState) -> Option<PanelModel> {
             // instructions and buttons.
             (format!("Roast batch {number}: {origin}"), "")
         }
-        Stage::Bench => {
-            match batch.and_then(|b| b.roast.as_ref().map(|r| (b, r))) {
-                Some((b, r)) if b.weighed => {
-                    lines.push(format!("Green in  {:.2} kg", b.green_kg));
-                    lines.push(format!(
-                        "Roasted   {:.2} kg (loss {:.1}%)",
-                        r.roasted_kg,
-                        r.weight_loss * 100.0
-                    ));
-                    buttons.push(("Bag it".to_owned(), GameCommand::Bagged));
-                }
-                _ => {
-                    lines.push("The cooled beans are in the tub.".to_owned());
-                    buttons.push(("Weigh it".to_owned(), GameCommand::Weighed));
-                }
-            }
-            (format!("Weigh and bag batch {number}"), "Bench station")
-        }
+        // The Bench station has its own panel (`bench.rs`).
+        Stage::Bench => return None,
         Stage::Cup => {
             if let Some(bags) = batch.and_then(|b| b.bags) {
                 lines.push(format!(
@@ -144,14 +128,14 @@ pub fn hint_for(game: &GameState, station: Station) -> Option<String> {
 #[derive(Component)]
 struct PlayButton;
 
-/// Where the panel sits: below the progress strip, on the right or, while the roast
-/// graph has that side, on the left.
-fn dodge_hud(
+/// Where a side panel (`M`) sits: below the progress strip, on the right or, while
+/// the roast graph has that side, on the left.
+pub(super) fn dodge_hud<M: Component>(
     mut commands: Commands,
     hud: Res<RoastHud>,
     rig: Res<CameraRig>,
     slots: Res<UiSlots>,
-    mut root: Query<(Entity, &mut Node, &ChildOf), With<PanelRoot>>,
+    mut root: Query<(Entity, &mut Node, &ChildOf), With<M>>,
 ) {
     let aside = hud.visible(rig.shown(), false);
     for (entity, mut node, parent) in &mut root {
@@ -167,7 +151,7 @@ fn dodge_hud(
     }
 }
 
-fn panel_place(aside: bool) -> Node {
+pub(super) fn panel_place(aside: bool) -> Node {
     let (left, right) = if aside {
         (Val::Px(0.0), Val::Auto)
     } else {
@@ -202,7 +186,7 @@ pub struct GamePanelPlugin;
 impl Plugin for GamePanelPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn.after(super::spawn_root))
-            .add_systems(Update, (clicks, rebuild, dodge_hud, show_hint));
+            .add_systems(Update, (clicks, rebuild, dodge_hud::<PanelRoot>, show_hint));
     }
 }
 
@@ -272,18 +256,22 @@ fn rebuild(
     if !game.is_changed() {
         return;
     }
+    // Some stages have panels of their own, so Play goes by the game, not the panel.
+    for mut node in &mut play {
+        let display = if game.playing() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
     let want = panel_model(&game);
     if *shown == want {
         return;
     }
     *shown = want.clone();
-    for mut node in &mut play {
-        node.display = if want.is_some() {
-            Display::None
-        } else {
-            Display::Flex
-        };
-    }
     let Ok(root) = root.single() else { return };
     commands.entity(root).despawn_children();
     let Some(model) = want else { return };

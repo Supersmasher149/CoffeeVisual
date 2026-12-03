@@ -179,6 +179,8 @@ with a hard cap of 0.6 if any "baked" or "underdeveloped" defect fires. The resu
 
 Labels in later versions show the origin, roast date and the cup score, because freshness drives price (economy research, equation 3).
 
+> **As built (slice task 9, Bench station).** Three confirms (Weigh, Bag it, Done) by button, `Enter` or a click on the scale. "Bag it" only fills the bags on the bench; **Done** is what tells the game the batch is bagged, so the player sees the stack before the camera moves to the cupping tray. There is one bag size and no picker, and no separate roasted tub: the scale's bowl of beans stays as it was. The scale got an indicator on a post with a seven-segment readout (the old 9 cm display was too small to read). The bench shows at most 12 bags (3 across, 4 deep) and the panel gives the exact count and leftover grams. With the scenery off there is no bench, so only the panel and `Enter` remain. Away from the station the panel only offers to go there.
+
 > **Technical notes.** Weight in and out are numbers on the `Batch`; weight loss comes from the thermal model. The retail bag mesh already exists (`bag::coffee_bag_mesh`, used on the bench at 0.075 scale), so the filled-bag stack can reuse the one shared mesh (one draw).
 
 ### 3.4 Cupping
