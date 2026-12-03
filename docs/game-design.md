@@ -166,6 +166,8 @@ with a hard cap of 0.6 if any "baked" or "underdeveloped" defect fires. The resu
 
 > **Technical notes.** `scenery/props.rs` already lays out the pallets and sacks with prints; `layout()` is plain data. Lots map to pallets by index, and sacks per pallet follow stock count, so the room view shows the stock. For the slice, keep the layout fixed and highlight sacks only. Sack colliders for picking need adding (they are static meshes today).
 
+> **As built (slice task 8, Buy station).** The two cards are a fixed panel on the right rather than cards floating over the sacks (they stay legible at both sizes and work with the scenery off). A lot is the sacks stencilled with its origin, wherever they stand, not one pallet by index; there are no sacks-left counts. Both lots are one 12 kg batch and the price is a label. "Buy" shows a 1.2 s "Carrying … to the hopper" bar (any key or click skips) in place of a moving sack, then sends `ChooseLot`. The Buy camera moved higher and nearer the back wall so both lots' prints show. The cards also appear when you return to Buy with a loaded, unstarted batch, to swap it.
+
 ### 3.3 Weighing and bagging
 
 **It is a quick confirm in the slice and a light skill mini-game later.** Reason: the roast is the skill; the bench should feel like a satisfying "close the loop" beat, not a second game. (Pillar 1.)
