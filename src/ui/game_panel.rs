@@ -264,23 +264,6 @@ fn rebuild(
         }
     }
     let want = panel_model(&game).filter(|_| !buying);
-            Display::None
-        } else {
-            Display::Flex
-        };
-    *at_buy = buying;
-    // Some stages have panels of their own, so Play goes by the game, not the panel.
-    for mut node in &mut play {
-        let display = if game.playing() {
-            Display::None
-        } else {
-            Display::Flex
-        };
-        if node.display != display {
-            node.display = display;
-        }
-    }
-    let want = panel_model(&game).filter(|_| !buying);
     if *shown == want {
         return;
     }

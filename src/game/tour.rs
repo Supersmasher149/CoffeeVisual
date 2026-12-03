@@ -6,7 +6,6 @@
 
 use super::bench::{BenchDesk, BenchStep, STACK_MAX};
 use super::buy::BuyInput;
-use super::lot::{BRAZIL, COLOMBIA};
 use super::state::{GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{
     BeanSettling, CameraMode, CameraRig, CycleAction, HeadlessTarget, RoastCycle, RoastPhase,
@@ -37,7 +36,7 @@ enum Step {
 
 fn script() -> Vec<Step> {
     use self::Step::Buy;
-    use self::Step::{Cycle, Game, Machine, Moment, Shot, Speed, Station, Until};
+    use self::Step::{Bench, Confirm, Cycle, Game, Machine, Moment, Shot, Speed, Station, Until};
     use BuyInput::{HoverCard, HoverSack, Select, Step};
     use GameCommand::*;
     vec![
