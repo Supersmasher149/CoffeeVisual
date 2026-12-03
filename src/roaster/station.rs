@@ -152,6 +152,17 @@ impl OrbitPose {
             ) * self.radius
     }
 
+    /// Where a world point lands on a screen of `view` logical pixels.
+    pub fn on_screen(&self, p: Vec3, view: Vec2) -> Vec2 {
+        let camera = Transform::from_translation(self.eye()).looking_at(self.focus, Vec3::Y);
+        let local = camera.compute_affine().inverse().transform_point3(p);
+        let half = (self.fov / 2.0).tan() * -local.z;
+        Vec2::new(
+            view.x / 2.0 + local.x / half * view.y / 2.0,
+            view.y / 2.0 - local.y / half * view.y / 2.0,
+        )
+    }
+
     /// The same view through the Photo lens: the camera moves along its line of
     /// sight so the subject keeps its size.
     pub fn as_photo(&self) -> Self {
@@ -170,7 +181,7 @@ const fn deg(d: f32) -> f32 {
 /// The framing table. Metres; +Z toward the operator, back wall at z -2.3, left wall
 /// at x -2.8.
 ///
-/// Room uses a long-lens *perspective* (22 degrees, 12 m away) rather than an
+/// Room uses a long-lens *perspective* (22 degrees, 15.6 m away) rather than an
 /// orthographic projection: it reads as near-isometric (parallel lines nearly
 /// parallel), but the lens blends smoothly with the other stations in a fly-over
 /// (an ortho switch would pop), and the shadow cascades, bloom, fog and environment
@@ -193,8 +204,9 @@ pub fn framing(s: Station) -> OrbitPose {
         Station::Bench => p([2.25, 0.98, -1.85], 0.10, 0.55, 2.1, 40.0),
         // Close and low across the tray, along the bench from its right end.
         Station::Cupping => p([3.0, 0.95, -1.88], 0.95, 0.30, 1.1, 38.0),
-        // The brick corner, near-isometric from high in the open corner.
-        Station::Room => p([0.3, 1.0, -0.3], 0.78, 0.58, 12.0, 22.0),
+        // The brick corner, near-isometric from high in the open corner: aimed right of
+        // the machine, so the day summary on the right covers bare wall and floor.
+        Station::Room => p([1.15, 0.75, -1.15], 0.78, 0.58, 15.6, 22.0),
     }
 }
 

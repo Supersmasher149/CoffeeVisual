@@ -654,7 +654,7 @@ pub(crate) mod tests {
     }
 
     /// A rig in each distinct point of the loop.
-    fn rigs() -> Vec<(&'static str, Rig)> {
+    pub(crate) fn rigs() -> Vec<(&'static str, Rig)> {
         let at = |n: usize| {
             let mut r = Rig::new();
             let steps: [fn(&mut Rig); 8] = [

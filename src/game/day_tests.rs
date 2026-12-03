@@ -141,7 +141,8 @@ fn an_abort_while_cooling_keeps_the_batch() {
 /// before that, and nothing more once it is on the log.
 #[test]
 fn a_quit_batch() {
-    let steps: [(&str, fn(&mut Rig), usize); 8] = [
+    type Go = fn(&mut Rig);
+    let steps: [(&str, Go, usize); 8] = [
         ("loaded", |_| {}, 0),
         (
             "preheat",
@@ -186,7 +187,13 @@ fn a_quit_batch() {
             },
             1,
         ),
-        ("choose", |r| drop(r.send(ChangeLot)), 0),
+        (
+            "choose",
+            |r| {
+                r.send(ChangeLot);
+            },
+            0,
+        ),
     ];
     for (name, go, lines) in steps {
         let mut r = loaded();

@@ -30,9 +30,9 @@ pub use settings::{
     step_in, thousands,
 };
 pub use shared::{ClaimKeys, PhysicsMode, RoastPhase};
-#[cfg(test)]
-pub use station::framing;
-pub use station::{CameraMode, CameraRig, ReduceMotion, Station, StationAccess, StationRequest};
+pub use station::{
+    CameraMode, CameraRig, ReduceMotion, Station, StationAccess, StationRequest, framing,
+};
 mod look;
 mod materials;
 pub(crate) mod mesh;
@@ -44,7 +44,7 @@ mod shared;
 mod smoke;
 #[cfg(test)]
 pub(crate) use smoke::app as smoke_app;
-mod station;
+pub(crate) mod station;
 pub(crate) mod textures;
 
 use bevy::prelude::*;

@@ -5,7 +5,7 @@
 use super::model::{AWAY, CupPanel, Swatch, View, panel_model};
 use crate::game::{CupAction, GameCommand, GameState, Tasting};
 use crate::roaster::CameraRig;
-use crate::ui::game_panel::{GameButton, PANEL_TOP};
+use crate::ui::game_panel::{GameButton, PANEL_TOP, right_taken};
 use crate::ui::hud::RoastHud;
 use crate::ui::style::*;
 use crate::ui::{UiPointer, UiSlots};
@@ -47,10 +47,13 @@ fn spawn(mut commands: Commands, slots: Res<UiSlots>) {
     ));
 }
 
-/// Sizes the panel to the screen, and moves the small away card left of the roast graph.
+/// Sizes the panel to the screen, and moves the small away card to the left while
+/// the roast graph or the Room's day summary has the right.
+#[allow(clippy::too_many_arguments)]
 fn place(
     hud: Res<RoastHud>,
     rig: Res<CameraRig>,
+    game: Res<GameState>,
     slots: Res<UiSlots>,
     mut commands: Commands,
     cameras: Query<&Camera, With<bevy::ui::IsDefaultUiCamera>>,
@@ -62,7 +65,7 @@ fn place(
         .find_map(Camera::logical_viewport_size)
         .or_else(|| windows.iter().next().map(|w| w.size()))
         .map_or(1280.0, |s| s.x);
-    let aside = hud.visible(rig.shown(), false);
+    let aside = right_taken(&hud, &rig, &game);
     for (entity, mut node, parent) in &mut root {
         let slot = if aside {
             slots.top_left

@@ -843,3 +843,6 @@ fn the_card_keys_headless() {
     tap(&mut app, KeyCode::KeyO);
     assert_eq!(game(&app).stage(), Stage::ChooseLot);
 }
+
+#[path = "walk_room.rs"]
+mod room;

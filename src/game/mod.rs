@@ -29,7 +29,7 @@ pub mod buy;
 pub mod cupping;
 pub mod day;
 pub mod lot;
-mod plugin;
+pub(crate) mod plugin;
 #[allow(dead_code)] // some readings are for the station tasks
 pub mod quality;
 pub mod result;
@@ -46,6 +46,7 @@ mod walk;
 pub use brief::{Brief, SLICE_BRIEF};
 pub use buy::{BuyInput, BuyScreen};
 pub use cupping::{CupAction, Tasting};
+#[allow(unused_imports)] // the tests use them all
 pub use day::{DayEntry, DayLog, EndDay, EndPress, Outcome, Totals};
 #[allow(unused_imports)] // for the station tasks
 pub use lot::{BRAZIL, COLOMBIA, Lot};
