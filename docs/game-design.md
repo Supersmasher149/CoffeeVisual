@@ -129,6 +129,9 @@ RoR  = BT' in degrees per minute
 | **Baked** | A sharp RoR crash, worse early | The graph dives; the result card says "RoR crashed at 6:10" |
 | **Underdeveloped** | Dropped before enough development | Pale colour, a low development ratio, a "grassy" note at cupping |
 | **Flick** | A late RoR spike | An unsmooth-RoR penalty and a bump on the graph |
+| **Over-roasted** | Far past the target colour, or past 225 C (second crack) | "Far darker than the target at 10:26", bitter and charred in the cup |
+| **Over-developed** | Far too long after first crack (10 points past the window, or 5 minutes) | "Held 5:56 after first crack (44%)", hollow and woody |
+| **Stalled** | No first crack within 12 minutes | "No first crack by 12:00, it only came at 13:59", dull and stewed |
 
 **Roast quality (0 to 1)** is the single number the economy needs. **Assumption** for the weights, tuned in play:
 
@@ -140,6 +143,13 @@ roast_quality = 0.30 * hit_target_colour
 ```
 
 with a hard cap of 0.6 if any "baked" or "underdeveloped" defect fires. The result card shows every part.
+
+> **As built (long roasts).** A 20-minute timed-out roast used to lose 41% of its weight and still score 81.4 with no defects, for four reasons: weight loss was a sum over time without end; roast progress stopped counting at 1.0, only 0.15 past the target, so the colour score never fell below 0.43; nothing looked for a roast that was too dark, too long or too slow; and a perfectly even rate of rise and an unscorched drum are worth 40% whatever happened to the beans. Now:
+> - Weight loss and roast colour each have a ceiling for the beans' temperature (what they can lose, how dark they can get, however long they are held there) and slow to a stop near it. The weight ceiling is the lot's water plus up to 12% dry matter, so 22.5% for the Colombia and 24.2% for the Brazil. Ordinary roasts, the auto recipe included, never come near it and are unchanged.
+> - The colour score goes on falling past the dark end of the ramp, to 0 where "over-roasted" begins.
+> - Over-roasted, Over-developed and Stalled (table above) cap the quality on a slope that starts at no cap, passes 0.6 half-way and ends at 0.2, so no single second costs much. Scorching has the same slope from where it is flagged, and an underdeveloped roast's 0.6 falls to 0.2 as the beans get paler: full gas and gas off no longer score almost like a careful roast.
+> - One fault, one defect: too dark and too long are both "dropped too late" and go by whichever came first; a roast that stalled is not also underdeveloped; one that stalled because its rate of rise crashed is baked.
+> - A flick stays late however long the roast is dragged out after it.
 
 > **Technical notes.** `cycle/phase.rs` today is a fixed clock with a fixed `roast_curve`. The model replaces `bean_temp` with a stateful `ThermalModel` (plain data, unit-tested) stepped by the cycle; `RoastCycle` keeps the phase names, so the progress strip and UI still work. Gas and airflow go through the existing `RoasterCommand` route as new commands (`SetGas(f32)`, `SetAir(f32)`), so keys, mouse and the cycle share one interface. The console already has a selector knob and buttons; gas and airflow can be two new rotary knobs on the console face (new pivot nodes in `parts.rs`, added to the name table in `controls.rs::setup_controls`). Moisture, density, and the first-crack threshold become fields of a `Lot`.
 >
@@ -205,6 +215,9 @@ cup_score = green_score - 8 * (1 - roast_quality) - age_penalty
 | Low development ratio | "grassy", "sour", "bready" |
 | RoR crash | "flat", "papery" (baked) |
 | Scorch | "burnt, ashy edges" |
+| Over-roasted | "bitter", "charred" (with the dark family) |
+| Over-developed | "hollow", "woody" |
+| Stalled | "dull", "stewed" ("bready" without first crack) |
 | High, smooth development | "sweet", "clean", "long finish" |
 
 **The tray.** The tray holds six cups: the new batch plus reference samples (a "target" cup that matches the brief, and one earlier batch of the same lot). The player does a **short, optional action** per cup: slurp (hold a key, release on a timing band), mark one or two flavour chips, and then reveal. The marks do not change the score in the slice (the score is fixed from the roast); in later versions a correct tasting earns **cupper's insight** (see 4) that reveals the "what to change" line. This keeps cupping from being a quiz.

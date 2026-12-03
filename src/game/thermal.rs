@@ -63,6 +63,26 @@ const PROGRESS_FROM: f32 = 100.0;
 const PROGRESS_POW: f32 = 1.5;
 const PROGRESS_RATE: f32 = 3.0e-6;
 
+/// Both book-keepings above are plain time-above-a-temperature sums, good for a roast of
+/// ordinary length but without end: twenty slow minutes "lost" 41% of the weight. So each
+/// also has a ceiling for the beans' temperature (what they can lose, or how dark they can
+/// get, however long they are held there) and slows to a stop as it comes near. Below
+/// `*_EASE` from the ceiling the rate is untouched, which is where every ordinary roast is.
+///
+/// Weight: all the water can go at any roasting temperature, and dry matter goes with
+/// heat, up to `DRY_LOSS_MAX` of the green weight at `DRY_LOSS_FULL`. Very dark roasts are
+/// reported at about 12% dry loss, and whole-roast losses at 11 to 24%
+/// (`docs/gameplay-research.md`, "How a roast is judged").
+const DRY_LOSS_MAX: f32 = 0.12;
+const DRY_LOSS_FROM: f32 = 160.0;
+const DRY_LOSS_FULL: f32 = 235.0;
+const LOSS_EASE: f32 = 0.02;
+/// Colour: `(°C, degree)` at both ends of a straight line. Beans held at first crack turn
+/// full dark in time, hotter ones go past it, cooler ones never get there.
+const DEGREE_LOW: (f32, f32) = (160.0, 0.35);
+const DEGREE_HIGH: (f32, f32) = (235.0, 1.60);
+const DEGREE_EASE: f32 = 0.15;
+
 /// One recorded point of the roast curve.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CurveSample {
@@ -88,13 +108,15 @@ pub struct ThermalModel {
     pending_us: u64,
     elapsed: f32,
     weight_loss: f32,
-    progress: f32,
+    degree: f32,
     first_crack: Option<f32>,
     turning_point: Option<(f32, f32)>,
     min_bt: (f32, f32),
     charge_bt: f32,
     charge_et: f32,
     curve: Vec<CurveSample>,
+    /// The roast degree at every sample of `curve`.
+    degrees: Vec<f32>,
     next_sample: f32,
 }
 
@@ -123,13 +145,14 @@ impl ThermalModel {
             pending_us: 0,
             elapsed: 0.0,
             weight_loss: 0.0,
-            progress: 0.0,
+            degree: 0.0,
             first_crack: None,
             turning_point: None,
             min_bt: (0.0, t),
             charge_bt: t,
             charge_et: t,
             curve: Vec::new(),
+            degrees: Vec::new(),
             next_sample: 0.0,
         }
     }
@@ -153,13 +176,15 @@ impl ThermalModel {
         self.crack_heat = 0.0;
         self.elapsed = 0.0;
         self.weight_loss = 0.0;
-        self.progress = 0.0;
+        self.degree = 0.0;
         self.first_crack = None;
         self.turning_point = None;
         self.min_bt = (0.0, self.bt);
         self.charge_bt = self.bt;
         self.charge_et = self.et;
         self.curve.clear();
+        self.degrees.clear();
+        self.degrees.push(0.0);
         self.curve.push(CurveSample {
             t: 0.0,
             bt: self.bt,
@@ -216,9 +241,12 @@ impl ThermalModel {
     fn book_keeping(&mut self, dt: f32) {
         let Some(lot) = self.lot else { return };
         let hot = (self.bean - LOSS_FROM).max(0.0);
-        self.weight_loss += LOSS_RATE * hot * (lot.moisture / REF_MOISTURE) * dt;
+        let loss = LOSS_RATE * hot * (lot.moisture / REF_MOISTURE) * dt;
+        let room = ease(loss_ceiling(&lot, self.bean) - self.weight_loss, LOSS_EASE);
+        self.weight_loss += loss * room;
         let p = (self.bean - PROGRESS_FROM).max(0.0);
-        self.progress = (self.progress + PROGRESS_RATE * p.powf(PROGRESS_POW) * dt).min(1.0);
+        let room = ease(degree_ceiling(self.bean) - self.degree, DEGREE_EASE);
+        self.degree += PROGRESS_RATE * p.powf(PROGRESS_POW) * dt * room;
         if self.bt < self.min_bt.1 {
             self.min_bt = (self.elapsed, self.bt);
         } else if self.turning_point.is_none() && self.bt > self.min_bt.1 + 0.3 {
@@ -238,6 +266,7 @@ impl ThermalModel {
                 et: self.et,
                 ror: self.ror(),
             });
+            self.degrees.push(self.degree);
             self.next_sample += SAMPLE_INTERVAL;
         }
     }
@@ -273,7 +302,16 @@ impl ThermalModel {
     }
     /// Roast progress 0..=1; feeds the colour ramp.
     pub fn progress(&self) -> f32 {
-        self.progress
+        self.degree.min(1.0)
+    }
+    /// Roast progress that keeps counting past the dark end of the colour ramp (1.0), so a
+    /// roast held far too long is told from one that has only just gone dark.
+    pub fn degree(&self) -> f32 {
+        self.degree
+    }
+    /// The roast degree at every sample of [`curve`](Self::curve).
+    pub fn degrees(&self) -> &[f32] {
+        &self.degrees
     }
     /// Roast second of first crack, once it has happened.
     pub fn first_crack_time(&self) -> Option<f32> {
@@ -310,6 +348,23 @@ fn heat_factor(lot: &Lot) -> f32 {
     let density = clean(lot.density, 0.4, 1.2);
     let wet = clean(lot.moisture, 0.0, 0.3) - REF_MOISTURE;
     ((REF_DENSITY / density).powf(0.8) * (1.0 - 4.0 * wet)).clamp(0.3, 2.0)
+}
+
+/// The most `lot` loses (share of the green weight) held at `bean` °C for ever.
+pub fn loss_ceiling(lot: &Lot, bean: f32) -> f32 {
+    let x = (bean - DRY_LOSS_FROM) / (DRY_LOSS_FULL - DRY_LOSS_FROM);
+    lot.moisture + DRY_LOSS_MAX * x.clamp(0.0, 1.0)
+}
+
+/// The darkest the beans get held at `bean` °C for ever.
+fn degree_ceiling(bean: f32) -> f32 {
+    let x = (bean - DEGREE_LOW.0) / (DEGREE_HIGH.0 - DEGREE_LOW.0);
+    DEGREE_LOW.1 + (DEGREE_HIGH.1 - DEGREE_LOW.1) * x.clamp(0.0, 1.0)
+}
+
+/// 1 with more than `over` to go, falling to 0 at the ceiling (and past it).
+fn ease(to_go: f32, over: f32) -> f32 {
+    (to_go / over).clamp(0.0, 1.0)
 }
 
 /// A fixed plan for a roast: charge temperature, batch size, and gas and airflow as

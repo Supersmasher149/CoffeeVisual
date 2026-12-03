@@ -6,7 +6,7 @@
 //! threshold is repeated here.
 
 use crate::game::quality::Defect;
-use crate::game::quality::{FLICK_LATE, ROR_HALF_WINDOW, fmt_time};
+use crate::game::quality::{ROR_HALF_WINDOW, flick_late, fmt_time};
 use crate::game::thermal::SAMPLE_INTERVAL;
 use crate::game::{Brief, CurveSample, DefectKind, Lot, Recipe, ThermalModel, roast_quality};
 use crate::roaster::{CameraMode, RoastCycle, RoastPhase, Station};
@@ -304,6 +304,9 @@ fn words(kind: DefectKind, time: Option<f32>, first_crack: Option<f32>) -> Strin
             "UNDERDEVELOPED: no first crack".to_owned()
         }
         DefectKind::Underdeveloped => "UNDERDEVELOPED: dropped too soon".to_owned(),
+        DefectKind::OverRoasted => format!("OVER-ROASTED from {at}: too dark"),
+        DefectKind::OverDeveloped => format!("OVER-DEVELOPED from {at}: too long"),
+        DefectKind::Stalled => format!("STALLED: no first crack by {at}"),
     }
 }
 
@@ -329,7 +332,9 @@ pub fn marks(defects: &[Defect], first_crack: Option<f32>) -> Vec<Warning> {
 /// - a crash or flick only once the samples around it can no longer change (the
 ///   smoothed rate of rise looks [`ROR_HALF_WINDOW`] samples ahead);
 /// - a flick only if it is still "late" in a roast of at least the recipe's length
-///   (`planned` seconds), because "late" is measured against the drop time.
+///   (`planned` seconds), because "late" is measured against the drop time;
+/// - "stalled" once a crash before it would be known, because the report then blames that.
+///   Over-roasted and over-developed cannot be undone: whichever comes first stays.
 pub fn warnings(
     model: &ThermalModel,
     lot: &Lot,
@@ -342,7 +347,7 @@ pub fn warnings(
         return Vec::new();
     }
     let settled = curve.last().map_or(0.0, |s| s.t) - ROR_HALF_WINDOW as f32 * SAMPLE_INTERVAL;
-    let late = FLICK_LATE * model.elapsed().max(planned);
+    let late = flick_late(model.elapsed().max(planned));
     roast_quality(model, lot, brief)
         .defects
         .into_iter()
@@ -351,8 +356,10 @@ pub fn warnings(
             !live
                 || match d.kind {
                     DefectKind::Underdeveloped => false,
-                    DefectKind::Scorching => true,
-                    DefectKind::Baked => t <= settled,
+                    DefectKind::Scorching | DefectKind::OverRoasted | DefectKind::OverDeveloped => {
+                        true
+                    }
+                    DefectKind::Baked | DefectKind::Stalled => t <= settled,
                     DefectKind::Flick => t <= settled && t >= late,
                 }
         })

@@ -491,7 +491,7 @@ fn fps_rect(app: &mut App) -> Rect {
     rect_of(app, e)
 }
 
-/// The wordiest card there could be: all four defects with long reasons, a previous
+/// The wordiest card there could be: five defects with long reasons, a previous
 /// score and the longest advice.
 #[test]
 fn the_wordiest_result_card_fits() {
@@ -511,8 +511,12 @@ fn the_wordiest_result_card_fits() {
             ),
             (DefectKind::Baked, "RoR crashed at 13:47"),
             (
-                DefectKind::Underdeveloped,
-                "Dropped before first crack (the beans reached 188 °C of 196 °C)",
+                DefectKind::Stalled,
+                "No first crack in 20:00 (the beans reached 188 °C of 196 °C)",
+            ),
+            (
+                DefectKind::OverDeveloped,
+                "Held 12:36 after first crack (63%), too long from 11:24",
             ),
             (
                 DefectKind::Flick,
@@ -536,11 +540,13 @@ fn the_wordiest_result_card_fits() {
             cup.advice = long.to_owned();
             cup.notes = vec![
                 "dark chocolate, smoky",
-                "grassy",
-                "sour",
+                "dull",
+                "stewed",
                 "bready",
                 "flat",
                 "papery",
+                "bitter",
+                "charred",
                 "burnt, ashy edges",
                 "rough finish",
             ];
@@ -571,7 +577,7 @@ fn wordy(n: usize) -> Vec<DayEntry> {
                     roasted_kg: 10.73,
                     bags: Bags::from_kg(10.73),
                     score: 88.8,
-                    defect: Some(DefectKind::Underdeveloped),
+                    defect: Some(DefectKind::OverDeveloped),
                 }
             },
         })

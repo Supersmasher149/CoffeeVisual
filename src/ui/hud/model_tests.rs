@@ -348,6 +348,25 @@ fn gas_off(t: f32) -> (f32, f32) {
     (if t > 300.0 { 0.0 } else { g }, a)
 }
 
+/// Charged and left alone: no first crack by 12:00, then far too dark.
+fn slow(_: f32) -> (f32, f32) {
+    (40.0, 50.0)
+}
+/// So slow there may be no first crack at all.
+fn slower(_: f32) -> (f32, f32) {
+    (35.0, 50.0)
+}
+/// The auto recipe eased off at first crack and held.
+fn held_cool(t: f32) -> (f32, f32) {
+    let (g, a) = auto_plan(t);
+    (if t > 464.0 { 28.0 } else { g }, a)
+}
+/// Cut just before the stall limit, so the crash and the stall come together.
+fn cut_late(t: f32) -> (f32, f32) {
+    let (g, a) = slow(t);
+    (if t > 640.0 { 0.0 } else { g + 4.0 }, a)
+}
+
 /// Roasts `plan` to `drop` seconds, collecting every warning shown on the way.
 fn watch(lot: &Lot, plan: Plan, drop: f32) -> (Vec<Warning>, Vec<Warning>) {
     let mut m = ThermalModel::preheated(200.0);
@@ -371,7 +390,11 @@ fn watch(lot: &Lot, plan: Plan, drop: f32) -> (Vec<Warning>, Vec<Warning>) {
 
 #[test]
 fn live_warnings_never_flag_what_the_final_report_would_not() {
-    let plans: [(&str, Plan); 6] = [
+    let plans: [(&str, Plan); 10] = [
+        ("slow", slow),
+        ("slower", slower),
+        ("held cool", held_cool),
+        ("cut late", cut_late),
         ("auto", auto_plan),
         ("baked", baked),
         ("scorched", scorched),
@@ -381,7 +404,7 @@ fn live_warnings_never_flag_what_the_final_report_would_not() {
     ];
     for (name, plan) in plans {
         for lot in [COLOMBIA, BRAZIL] {
-            for drop in [300.0, 420.0, 480.0, 540.0] {
+            for drop in [300.0, 420.0, 480.0, 540.0, 700.0, 725.0, 900.0, 1_200.0] {
                 let (shown, last) = watch(&lot, plan, drop);
                 for w in &shown {
                     assert!(
@@ -409,6 +432,30 @@ fn live_warnings_name_a_crash_a_scorch_and_a_flick_before_the_drop() {
             .unwrap_or_else(|| panic!("no live {kind:?}: {shown:?}"));
         assert!(w.text.starts_with(word), "{}", w.text);
         assert!(w.time.unwrap() < drop);
+    }
+}
+
+#[test]
+fn a_roast_going_too_far_is_warned_of_while_it_does() {
+    for (plan, kind, word, drop) in [
+        (slow as Plan, DefectKind::Stalled, "STALLED", 900.0),
+        (slow, DefectKind::OverRoasted, "OVER-ROASTED", 1_200.0),
+        (auto_plan, DefectKind::OverRoasted, "OVER-ROASTED", 700.0),
+        (
+            held_cool,
+            DefectKind::OverDeveloped,
+            "OVER-DEVELOPED",
+            800.0,
+        ),
+    ] {
+        let (shown, last) = watch(&COLOMBIA, plan, drop);
+        let w = shown
+            .iter()
+            .find(|w| w.kind == kind)
+            .unwrap_or_else(|| panic!("no live {kind:?}: {shown:?}"));
+        assert!(w.text.starts_with(word), "{}", w.text);
+        assert!(w.time.unwrap() < drop);
+        assert!(last.contains(w), "{last:?}");
     }
 }
 
@@ -458,6 +505,9 @@ fn every_warning_fits_one_line_of_the_narrowest_panel() {
         DefectKind::Baked,
         DefectKind::Flick,
         DefectKind::Underdeveloped,
+        DefectKind::OverRoasted,
+        DefectKind::OverDeveloped,
+        DefectKind::Stalled,
     ] {
         for fc in [None, Some(1.0)] {
             let line = format!("! {}", words(kind, Some(1_199.0), fc));

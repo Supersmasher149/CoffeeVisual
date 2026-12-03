@@ -5,11 +5,12 @@
 //!
 //! ```text
 //! roast_quality = 0.30*colour + 0.30*development + 0.25*smooth_ror + 0.15*no_scorch
-//! capped at 0.6 when "baked" or "underdeveloped" fires
+//! capped by its worst defect: at 0.6 for "baked" and "underdeveloped", on a slope for the
+//! rest (see [`slope_cap`]): nothing for a slight one, 0.6 half-way, 0.2 for the worst
 //! cup_score     = green_score - 8*(1 - roast_quality) - age_penalty
 //! ```
 //!
-//! Defects are read from the recorded curve, not from model internals, so they also work
+//! Defects are read from the recorded curve (and the roast degree recorded with it), not from model internals, so they also work
 //! on a noisy curve: the rate of rise is recomputed from BT over a window
 //! ([`ror_series`]) rather than read sample by sample.
 
@@ -26,6 +27,8 @@ pub const W_SMOOTH: f32 = 0.25;
 pub const W_SCORCH: f32 = 0.15;
 /// Quality never exceeds this while "baked" or "underdeveloped" fires.
 pub const DEFECT_CAP: f32 = 0.6;
+/// The cap of the worst there is: raw beans, a burnt batch.
+pub const SEVERE_CAP: f32 = 0.2;
 /// Cup score points lost at quality 0.
 pub const CUP_MAX_LOSS: f32 = 8.0;
 /// Age penalty on the cup score; the slice has no ageing yet.
@@ -50,14 +53,41 @@ pub const FLICK_BASE_MIN: f32 = 2.0;
 /// The recovery after a crash is not a flick: none is looked for this long after one.
 pub const FLICK_AFTER_CRASH: f32 = 180.0;
 pub const FLICK_FULL: f32 = 12.0;
-/// "Late" means after this share of the roast time.
+/// "Late" means after this share of the roast time, or of a roast this long when it went
+/// on for longer: dragging a roast out does not undo its flick.
 pub const FLICK_LATE: f32 = 0.5;
+pub const FLICK_LATE_SECS: f32 = 540.0;
 /// Scorch: drum air above this °C burns the bean surface; the exposure is the °C·s above.
 pub const SCORCH_ET: f32 = 240.0;
 pub const SCORCH_FLAG: f32 = 800.0;
 pub const SCORCH_FULL: f32 = 4_000.0;
 /// Underdeveloped: development ratio under this, or no first crack at all.
 pub const UNDER_DTR: f32 = 0.08;
+/// Over-roasted: a roast degree this far past the brief's colour (where its score ends),
+pub const OVER_COLOUR: f32 = 0.30;
+/// and the worst this much further ...
+pub const OVER_COLOUR_FULL: f32 = 0.25;
+/// ... or the probe at second crack (°C), and the worst this much hotter.
+pub const SECOND_CRACK: f32 = 225.0;
+pub const OVER_HEAT_FULL: f32 = 10.0;
+/// Over-developed: this far over the top of the brief's development window, or this many
+/// seconds after first crack, whichever comes first; the worst when it lasts half as long
+/// again.
+pub const OVER_DTR: f32 = 0.10;
+pub const OVER_DEVELOPED_SECS: f32 = 300.0;
+pub const OVER_DEVELOPED_FULL: f32 = 0.5;
+/// Stalled: no first crack within this many roast seconds (an ordinary one comes at 7 to
+/// 10 minutes), and the worst when it comes this much later.
+pub const STALL_SECS: f32 = 720.0;
+pub const STALL_FULL: f32 = 480.0;
+/// How the colour score ends on the dark side: this share of full marks at the edge of the
+/// tolerance, straight down to 0 where "over-roasted" begins. It only shows once it is above
+/// the ordinary falloff, so a little too dark costs what it always did.
+pub const DARK_TAIL: f32 = 0.65;
+/// Scorching caps the quality from this severity on, which is where it is flagged.
+pub const SCORCH_CAP_FROM: f32 = SCORCH_FLAG / SCORCH_FULL;
+/// From this severity on scorching is what the advice talks about, whatever else was lost.
+pub const SCORCH_ADVICE: f32 = 0.4;
 /// Roast level from progress.
 pub const LIGHT_BELOW: f32 = 0.65;
 pub const DARK_ABOVE: f32 = 0.95;
@@ -72,6 +102,12 @@ pub enum DefectKind {
     Baked,
     Underdeveloped,
     Flick,
+    /// Far past the target colour, or past second crack.
+    OverRoasted,
+    /// Far too long after first crack.
+    OverDeveloped,
+    /// So slow that first crack came far too late, or not at all.
+    Stalled,
 }
 
 impl DefectKind {
@@ -81,6 +117,9 @@ impl DefectKind {
             Self::Baked => "Baked",
             Self::Underdeveloped => "Underdeveloped",
             Self::Flick => "Flick",
+            Self::OverRoasted => "Over-roasted",
+            Self::OverDeveloped => "Over-developed",
+            Self::Stalled => "Stalled",
         }
     }
 }
@@ -115,8 +154,9 @@ pub struct QualityReport {
     pub uncapped: f32,
     /// The final quality, 0..1.
     pub total: f32,
-    /// True when the 0.6 cap lowered the total.
+    /// True when a defect's cap lowered the total, and which one's.
     pub capped: bool,
+    pub capped_by: Option<DefectKind>,
     pub defects: Vec<Defect>,
     // Measurements behind the components.
     pub progress: f32,
@@ -201,6 +241,19 @@ fn window_score(v: f32, lo: f32, hi: f32, falloff: f32) -> f32 {
     clamp01(1.0 - out / falloff.max(1e-6))
 }
 
+/// Full marks inside the brief's tolerance, falling off on both sides, with a long tail on
+/// the dark side: a roast keeps losing colour points all the way to "over-roasted".
+fn colour_score(degree: f32, brief: &Brief) -> f32 {
+    let tol = brief.colour_tolerance;
+    let near = window_score(degree, brief.colour - tol, brief.colour + tol, tol * 2.0);
+    let tail = (brief.colour + OVER_COLOUR - degree) / (OVER_COLOUR - tol).max(1e-3);
+    if degree > brief.colour {
+        near.max(DARK_TAIL * clamp01(tail))
+    } else {
+        near
+    }
+}
+
 /// First sample at or after `from` where the smoothed RoR is `drop` below its peak of the
 /// last `TREND_SECS` and under `CRASH_BELOW`. Returns the time and the drop there, then
 /// keeps the largest drop of the whole run.
@@ -234,7 +287,7 @@ fn find_flick(curve: &[CurveSample], ror: &[f32], duration: f32, after: f32) -> 
     let mut hit = None;
     let mut worst = 0.0f32;
     for i in 0..curve.len() {
-        if curve[i].t < (duration * FLICK_LATE).max(after) {
+        if curve[i].t < flick_late(duration).max(after) {
             continue;
         }
         let valley = ror[..=i]
@@ -255,6 +308,11 @@ fn find_flick(curve: &[CurveSample], ror: &[f32], duration: f32, after: f32) -> 
     (hit, worst)
 }
 
+/// The roast second after which a flick counts as late, in a roast this long.
+pub fn flick_late(duration: f32) -> f32 {
+    FLICK_LATE * duration.min(FLICK_LATE_SECS)
+}
+
 /// Exposure (°C·s above `SCORCH_ET`) and the second it first passed `SCORCH_FLAG`.
 fn scorch_exposure(curve: &[CurveSample]) -> (f32, Option<f32>) {
     let mut sum = 0.0;
@@ -266,6 +324,41 @@ fn scorch_exposure(curve: &[CurveSample]) -> (f32, Option<f32>) {
         }
     }
     (sum, hit)
+}
+
+/// When the roast became far too dark or too hot for `brief`, and whether it was the heat.
+/// Read from the recorded samples; neither can be undone, so the first moment stands.
+fn find_over_roast(model: &ThermalModel, brief: &Brief) -> Option<(f32, bool)> {
+    let limit = brief.colour + OVER_COLOUR;
+    roasting(model)
+        .find(|(c, d)| c.bt >= SECOND_CRACK || *d >= limit)
+        .map(|(c, _)| (c.t, c.bt >= SECOND_CRACK))
+}
+
+/// The samples (and roast degrees) since the turning point: before it the probe still
+/// reads the hot drum, not the beans.
+fn roasting(model: &ThermalModel) -> impl Iterator<Item = (&CurveSample, f32)> {
+    let from = model.turning_point().map_or(f32::MAX, |(t, _)| t);
+    let samples = model.curve().iter().zip(model.degrees().iter().copied());
+    samples.filter(move |(c, _)| c.t >= from)
+}
+
+/// The roast second at which a roast with this first crack has developed far too long.
+fn over_developed_at(first_crack: f32, brief: &Brief) -> f32 {
+    let ratio = (brief.dtr_max + OVER_DTR).min(0.95);
+    (first_crack / (1.0 - ratio)).min(first_crack + OVER_DEVELOPED_SECS)
+}
+
+/// The cap of a defect that gets worse gradually: none at severity 0, [`DEFECT_CAP`]
+/// half-way, [`SEVERE_CAP`] at 1. No step anywhere, so one second more in the drum never
+/// costs a lot by itself.
+pub fn slope_cap(severity: f32) -> f32 {
+    let s = clamp01(severity) * 2.0;
+    if s < 1.0 {
+        1.0 - (1.0 - DEFECT_CAP) * s
+    } else {
+        DEFECT_CAP - (DEFECT_CAP - SEVERE_CAP) * (s - 1.0)
+    }
 }
 
 // ---------------------------------------------------------------- roast quality
@@ -280,12 +373,8 @@ pub fn roast_quality(model: &ThermalModel, lot: &Lot, brief: &Brief) -> QualityR
     let ror = ror_series(curve, ROR_HALF_WINDOW);
     let from = model.turning_point().map_or(0.0, |(t, _)| t) + CRASH_GRACE;
 
-    let colour = window_score(
-        progress,
-        brief.colour - brief.colour_tolerance,
-        brief.colour + brief.colour_tolerance,
-        brief.colour_tolerance * 2.0,
-    );
+    let degree = model.degree();
+    let colour = colour_score(degree, brief);
     let development = if first_crack.is_some() {
         window_score(dtr, brief.dtr_min, brief.dtr_max, brief.dtr_falloff)
     } else {
@@ -301,12 +390,24 @@ pub fn roast_quality(model: &ThermalModel, lot: &Lot, brief: &Brief) -> QualityR
     );
     let (exposure, scorch_at) = scorch_exposure(curve);
 
+    // A roast held back this long has one fault, whatever it did to the development; when
+    // it is because the rate of rise crashed, that is the fault.
+    let late = drop_time >= STALL_SECS && first_crack.is_none_or(|t| t > STALL_SECS);
+    let stalled = late && crash_at.is_none_or(|t| t > STALL_SECS);
+    let late_severity = clamp01((first_crack.unwrap_or(drop_time) - STALL_SECS) / STALL_FULL);
+    let over_roast = find_over_roast(model, brief);
+    let over_developed = first_crack
+        .map(|fc| (fc, over_developed_at(fc, brief)))
+        .filter(|(_, at)| drop_time >= *at);
+
     let mut defects = Vec::new();
+    let mut caps: Vec<(DefectKind, f32)> = Vec::new();
     let mut crash_sev = 0.0;
     if let Some(t) = crash_at {
         // An early crash costs more than a late one.
         let early = 1.0 + 0.5 * (1.0 - clamp01(t / drop_time.max(1.0)));
         crash_sev = clamp01(worst_crash / CRASH_FULL * early);
+        caps.push((DefectKind::Baked, DEFECT_CAP));
         defects.push(Defect {
             kind: DefectKind::Baked,
             time: Some(t),
@@ -326,6 +427,10 @@ pub fn roast_quality(model: &ThermalModel, lot: &Lot, brief: &Brief) -> QualityR
     }
     let scorch_sev = clamp01(exposure / SCORCH_FULL);
     if let Some(t) = scorch_at {
+        caps.push((
+            DefectKind::Scorching,
+            slope_cap((scorch_sev - SCORCH_CAP_FROM) / (1.0 - SCORCH_CAP_FROM)),
+        ));
         defects.push(Defect {
             kind: DefectKind::Scorching,
             time: Some(t),
@@ -336,7 +441,39 @@ pub fn roast_quality(model: &ThermalModel, lot: &Lot, brief: &Brief) -> QualityR
             ),
         });
     }
-    if first_crack.is_none() {
+    // Underdeveloped caps too when it goes by the name of Stalled.
+    let raw = first_crack.is_none() || dtr < UNDER_DTR;
+    if raw {
+        let kind = if stalled {
+            DefectKind::Stalled
+        } else {
+            DefectKind::Underdeveloped
+        };
+        // Beans paler than any roast are worse still.
+        let pale = clamp01(1.0 - progress / LIGHT_BELOW);
+        caps.push((kind, DEFECT_CAP - (DEFECT_CAP - SEVERE_CAP) * pale));
+    }
+    if late && !stalled {
+        caps.push((DefectKind::Baked, slope_cap(late_severity)));
+    }
+    if stalled {
+        caps.push((DefectKind::Stalled, slope_cap(late_severity)));
+        let by = fmt_time(STALL_SECS);
+        defects.push(Defect {
+            kind: DefectKind::Stalled,
+            time: Some(STALL_SECS),
+            severity: late_severity,
+            reason: match first_crack {
+                Some(t) => format!("No first crack by {by}, it only came at {}", fmt_time(t)),
+                None => format!(
+                    "No first crack in {} (the beans reached {:.0} °C of {:.0} °C)",
+                    fmt_time(drop_time),
+                    model.bt(),
+                    lot.first_crack_temp
+                ),
+            },
+        });
+    } else if first_crack.is_none() {
         defects.push(Defect {
             kind: DefectKind::Underdeveloped,
             time: None,
@@ -360,16 +497,68 @@ pub fn roast_quality(model: &ThermalModel, lot: &Lot, brief: &Brief) -> QualityR
         });
     }
 
+    // Too dark and too long after first crack are one mistake, dropping too late: it goes by
+    // the one that came first and weighs as much as the worse.
+    let dark_sev = over_roast.map_or(0.0, |_| {
+        let dark = (degree - brief.colour - OVER_COLOUR) / OVER_COLOUR_FULL;
+        let hottest = roasting(model)
+            .map(|(c, _)| c.bt)
+            .fold(model.bt(), f32::max);
+        clamp01(dark.max((hottest - SECOND_CRACK) / OVER_HEAT_FULL))
+    });
+    let long_sev = over_developed.map_or(0.0, |(fc, at)| {
+        clamp01((drop_time - at) / ((at - fc) * OVER_DEVELOPED_FULL).max(1.0))
+    });
+    let severity = dark_sev.max(long_sev);
+    let long_first = match (over_roast, over_developed) {
+        (Some((dark, _)), Some((_, long))) => long < dark,
+        (dark, _) => dark.is_none(),
+    };
+    if let Some((t, by_heat)) = over_roast.filter(|_| !long_first) {
+        caps.push((DefectKind::OverRoasted, slope_cap(severity)));
+        let why = if by_heat {
+            format!("The beans passed {SECOND_CRACK:.0} °C (second crack)")
+        } else {
+            "The beans were far darker than the target".to_owned()
+        };
+        defects.push(Defect {
+            kind: DefectKind::OverRoasted,
+            time: Some(t),
+            severity,
+            reason: format!(
+                "{why} at {}, dropped at {}",
+                fmt_time(t),
+                fmt_time(drop_time)
+            ),
+        });
+    }
+    if let Some((fc, at)) = over_developed.filter(|_| long_first) {
+        caps.push((DefectKind::OverDeveloped, slope_cap(severity)));
+        defects.push(Defect {
+            kind: DefectKind::OverDeveloped,
+            time: Some(at),
+            severity,
+            reason: format!(
+                "Held {} after first crack ({:.0}%), too long from {}",
+                fmt_time(drop_time - fc),
+                dtr * 100.0,
+                fmt_time(at)
+            ),
+        });
+    }
+
     let smooth_ror = (1.0 - crash_sev) * (1.0 - flick_sev);
     let no_scorch = 1.0 - scorch_sev;
     let uncapped = W_COLOUR * colour
         + W_DEVELOPMENT * development
         + W_SMOOTH * smooth_ror
         + W_SCORCH * no_scorch;
-    let capped = (crash_at.is_some()
-        || defects.iter().any(|d| d.kind == DefectKind::Underdeveloped))
-        && uncapped > DEFECT_CAP;
-    let total = if capped { DEFECT_CAP } else { uncapped };
+    // The lowest cap holds; the first of equals.
+    let cap = caps
+        .into_iter()
+        .reduce(|a, b| if b.1 < a.1 { b } else { a })
+        .filter(|c| c.1 < uncapped);
+    let total = cap.map_or(uncapped, |c| c.1);
 
     QualityReport {
         colour,
@@ -378,10 +567,16 @@ pub fn roast_quality(model: &ThermalModel, lot: &Lot, brief: &Brief) -> QualityR
         no_scorch,
         uncapped,
         total,
-        capped,
+        capped: cap.is_some(),
+        capped_by: cap.map(|c| c.0),
         defects,
         progress,
-        level: roast_level(progress),
+        // Beans past second crack taste dark whatever their colour.
+        level: if over_roast.is_some() {
+            RoastLevel::Dark
+        } else {
+            roast_level(progress)
+        },
         development_ratio: dtr,
         weight_loss: model.weight_loss(),
         first_crack,
@@ -430,6 +625,18 @@ pub fn tasting_notes(lot: &Lot, q: &QualityReport) -> Vec<&'static str> {
     if q.has(DefectKind::Baked) {
         notes.extend(["flat", "papery"]);
     }
+    if q.has(DefectKind::Stalled) {
+        notes.extend(["dull", "stewed"]);
+        if q.first_crack.is_none() {
+            notes.push("bready");
+        }
+    }
+    if q.has(DefectKind::OverDeveloped) {
+        notes.extend(["hollow", "woody"]);
+    }
+    if q.has(DefectKind::OverRoasted) {
+        notes.extend(["bitter", "charred"]);
+    }
     if q.has(DefectKind::Scorching) {
         notes.push("burnt, ashy edges");
     }
@@ -442,8 +649,12 @@ pub fn tasting_notes(lot: &Lot, q: &QualityReport) -> Vec<&'static str> {
     notes
 }
 
-/// One line on what to change, from the component that lost the most points.
+/// One line on what to change: for a defect that spoils everything after it, that one;
+/// otherwise from the component that lost the most points.
 pub fn advice(q: &QualityReport) -> String {
+    if let Some(line) = cause(q) {
+        return line;
+    }
     let losses = [
         // On a tie the earlier entry wins: development before colour (a pale roast that
         // was dropped too early is a development problem first).
@@ -475,12 +686,52 @@ pub fn advice(q: &QualityReport) -> String {
         }
         1 => "Too long after first crack: drop sooner.".to_string(),
         2 if q.has(DefectKind::Baked) => {
-            "Hold the gas until first crack: do not cut it in the middle of the roast.".to_string()
+            HOLD_THE_GAS.to_string()
         }
         2 => "Keep the gas steady late in the roast: no late spikes.".to_string(),
-        _ => "Charge cooler, or open the airflow earlier, so the drum stays under scorching heat.".to_string(),
+        _ => COOLER_DRUM.to_string(),
     }
 }
+
+/// The advice for the defects that a component alone would misread: a roast far too dark,
+/// too long or too slow loses the same colour and development points for another reason.
+fn cause(q: &QualityReport) -> Option<String> {
+    let scorched = q.has(DefectKind::Scorching);
+    if q.has(DefectKind::Stalled) {
+        return Some(
+            "Give more gas from the start: the first crack should come within 10 minutes."
+                .to_string(),
+        );
+    }
+    if q.has(DefectKind::OverRoasted) && scorched {
+        return Some(
+            "Far too much heat: lower the gas and open the airflow, and drop soon after first crack."
+                .to_string(),
+        );
+    }
+    if q.has(DefectKind::OverRoasted) || q.has(DefectKind::OverDeveloped) {
+        let sooner = match q.first_crack {
+            // As long after first crack as the brief's window allows.
+            Some(t) => {
+                let r = q.brief_dtr.1.min(0.9);
+                format!("within {} of first crack", fmt_time(t * r / (1.0 - r)))
+            }
+            None => "soon after first crack".to_string(),
+        };
+        return Some(format!("Drop much sooner: {sooner}."));
+    }
+    match q.capped_by {
+        Some(DefectKind::Baked) => Some(HOLD_THE_GAS.to_string()),
+        Some(DefectKind::Scorching) => Some(COOLER_DRUM.to_string()),
+        _ if 1.0 - q.no_scorch >= SCORCH_ADVICE => Some(COOLER_DRUM.to_string()),
+        _ => None,
+    }
+}
+
+const HOLD_THE_GAS: &str =
+    "Hold the gas until first crack: do not cut it in the middle of the roast.";
+const COOLER_DRUM: &str =
+    "Charge cooler, or open the airflow earlier, so the drum stays under scorching heat.";
 
 /// Score, notes and the "what to change" line for one roasted batch of `lot`.
 pub fn cupping(lot: &Lot, q: &QualityReport) -> CupResult {
