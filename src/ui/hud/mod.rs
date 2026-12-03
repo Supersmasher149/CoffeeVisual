@@ -30,7 +30,8 @@ pub use model::{RoastHud, TOP};
 
 use super::UiOverlay;
 use super::style::*;
-use crate::game::{Lot, SLICE_BRIEF, ThermalModel};
+use crate::game::result::CardCurve;
+use crate::game::{Lot, Recipe, SLICE_BRIEF, ThermalModel};
 use crate::roaster::{CameraRig, RoastCycle, RoasterControls};
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -154,6 +155,56 @@ fn blank_image(size: UVec2, pixels: Vec<u8>) -> Image {
 fn colour(c: raster::Rgba) -> Color {
     Color::srgba_u8(c[0], c[1], c[2], c[3])
 }
+
+fn ink(tone: graph::Tone) -> Color {
+    match tone {
+        graph::Tone::Dim => TEXT_DIM,
+        graph::Tone::Bright => TEXT,
+        graph::Tone::Crack => colour(graph::CRACK),
+        graph::Tone::Defect => colour(graph::DEFECT),
+    }
+}
+
+/// The colours of the BT, ET, rate-of-rise and target lines, for a legend.
+pub fn line_colours() -> [Color; 4] {
+    [graph::BT, graph::ET, graph::ROR, graph::GHOST].map(colour)
+}
+
+/// A finished roast painted small, for the result card: the picture (`size` logical
+/// pixels at `scale` physical ones each) and its labels as place, text and colour. The
+/// target is the default auto recipe on the same lot.
+pub fn card_graph(
+    size: Vec2,
+    scale: f32,
+    lot: &Lot,
+    roast: &CardCurve,
+) -> (Image, Vec<(Vec2, String, Color)>) {
+    let pixels = (size * scale).round().as_uvec2().max(UVec2::ONE);
+    let mut canvas = Canvas::new(pixels.x, pixels.y, scale);
+    let ghost = model::ghost(&Recipe::default_auto(), lot);
+    let labels = graph::paint(
+        &mut canvas,
+        size,
+        &graph::Scene {
+            axes: Axes::fit(&roast.samples),
+            roast: Some(graph::Trace {
+                curve: &roast.samples,
+                turning_point: roast.turning_point,
+                first_crack: roast.first_crack,
+            }),
+            ghost: &ghost,
+            warnings: &model::marks(&roast.defects, roast.first_crack),
+        },
+    );
+    let labels = labels
+        .into_iter()
+        .map(|l| (l.at, l.text, ink(l.tone)))
+        .collect();
+    (blank_image(pixels, canvas.into_pixels()), labels)
+}
+
+/// Font size of the graph's labels.
+pub const LABEL_SIZE: f32 = graph::LABEL_SIZE;
 
 fn row(gap: f32) -> Node {
     Node {
@@ -633,7 +684,7 @@ fn redraw(
             logical,
             &graph::Scene {
                 axes: Axes::fit(roast.map_or(&[], |m| m.curve())),
-                roast,
+                roast: roast.map(graph::Trace::from),
                 ghost,
                 warnings: &warnings,
             },
@@ -649,12 +700,7 @@ fn redraw(
             match text.get(slot.0) {
                 Some(l) => {
                     set(&mut t, &l.text);
-                    let ink = match l.tone {
-                        graph::Tone::Dim => TEXT_DIM,
-                        graph::Tone::Bright => TEXT,
-                        graph::Tone::Crack => colour(graph::CRACK),
-                        graph::Tone::Defect => colour(graph::DEFECT),
-                    };
+                    let ink = ink(l.tone);
                     if c.0 != ink {
                         c.0 = ink;
                     }

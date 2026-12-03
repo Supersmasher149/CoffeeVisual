@@ -7,6 +7,7 @@
 use super::bench::{BenchDesk, BenchStep, STACK_MAX};
 use super::buy::BuyInput;
 use super::cupping::CupAction;
+use super::result::{CardGate, ResultAction};
 use super::state::{GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{
     BeanSettling, CameraMode, CameraRig, CycleAction, HeadlessTarget, RoastCycle, RoastPhase,
@@ -23,6 +24,10 @@ enum Step {
     Cycle(CycleAction),
     Station(Station),
     Cup(CupAction),
+    /// Wait until the result card takes input.
+    CardUp,
+    /// Wait for the same, then do what a button of the card does.
+    Card(ResultAction),
     Machine(RoasterCommand),
     Speed(f32),
     /// What Enter or a click on the scale does at the Bench.
@@ -39,10 +44,12 @@ enum Step {
 fn script() -> Vec<Step> {
     use self::Step::Buy;
     use self::Step::{
-        Bench, Confirm, Cup, Cycle, Game, Machine, Moment, Shot, Speed, Station, Until,
+        Bench, Card, CardUp, Confirm, Cup, Cycle, Game, Machine, Moment, Shot, Speed, Station,
+        Until,
     };
     use BuyInput::{HoverCard, HoverSack, Select, Step};
-    use GameCommand::*;
+    use GameCommand::{Play, Quit};
+    use ResultAction::{ChangeLot, RoastAgain};
     vec![
         Shot("00_demo"),
         Game(Play),
@@ -85,11 +92,28 @@ fn script() -> Vec<Step> {
         Shot("09_cup_picked"),
         Cup(CupAction::Reveal),
         Until(|g, _| g.stage() == Stage::Result),
+        CardUp,
         Shot("09_result"),
-        Game(RoastAgain),
+        Station(self::Station::Room),
+        Shot("09b_result_from_the_room"),
+        Station(self::Station::Cupping),
+        Card(RoastAgain),
         Shot("10_roast_again"),
-        Game(ChangeLot),
-        Shot("10a_back_at_buy"),
+        // The same lot all the way round again.
+        Cycle(CycleAction::Next),
+        Until(|g, _| g.stage() == Stage::Bench),
+        Confirm,
+        Bench(BenchStep::BagIt),
+        Confirm,
+        Bench(BenchStep::Done),
+        Confirm,
+        Cup(CupAction::Confirm),
+        Cup(CupAction::Reveal),
+        Until(|g, _| g.stage() == Stage::Result),
+        CardUp,
+        Shot("10a_second_result"),
+        Card(ChangeLot),
+        Shot("10b_back_at_buy"),
         Buy(Step(1)),
         Buy(BuyInput::Buy(None)),
         Until(|g, _| g.stage() == Stage::Roast),
@@ -130,6 +154,7 @@ struct Out<'w> {
     cycle: MessageWriter<'w, CycleAction>,
     camera: MessageWriter<'w, StationRequest>,
     cup: MessageWriter<'w, CupAction>,
+    result: MessageWriter<'w, ResultAction>,
     machine: MessageWriter<'w, RoasterCommand>,
     settings: MessageWriter<'w, SettingsRequest>,
     exit: MessageWriter<'w, AppExit>,
@@ -167,6 +192,7 @@ fn run(
     rig: Res<CameraRig>,
     settling: Res<BeanSettling>,
     settings: Res<Settings>,
+    card: Res<CardGate>,
     target: Option<Res<HeadlessTarget>>,
 ) {
     if settling.0 {
@@ -193,6 +219,19 @@ fn run(
         Step::Cycle(a) => drop(out.cycle.write(a)),
         Step::Station(s) => drop(out.camera.write(StationRequest(CameraMode::Station(s)))),
         Step::Cup(a) => drop(out.cup.write(a)),
+        Step::CardUp | Step::Card(_) => {
+            if !card.armed() {
+                tour.waited += 1;
+                if tour.waited > PATIENCE {
+                    eprintln!("GAME_TOUR gave up at step {}", tour.at);
+                    out.exit.write(AppExit::error());
+                }
+                return;
+            }
+            if let Step::Card(a) = step {
+                out.result.write(a);
+            }
+        }
         Step::Machine(c) => drop(out.machine.write(c)),
         Step::Speed(v) => drop(out.settings.write(SettingsRequest::Speed(v))),
         Step::Confirm => {

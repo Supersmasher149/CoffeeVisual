@@ -2,7 +2,7 @@
 //! when that changes. It sits on the right under the progress strip; while the camera
 //! is away from the tray it is a small card that steps aside for the roast graph.
 
-use super::model::{AWAY, CupPanel, Part, Revealed, Swatch, View, panel_model};
+use super::model::{AWAY, CupPanel, Swatch, View, panel_model};
 use crate::game::{CupAction, GameCommand, GameState, Tasting};
 use crate::roaster::CameraRig;
 use crate::ui::game_panel::{GameButton, PANEL_TOP};
@@ -19,7 +19,6 @@ pub fn width(view: f32) -> f32 {
 
 const SMALL: f32 = FONT_BODY - 2.0;
 const BODY: f32 = FONT_BODY - 1.0;
-const WARN: Color = Color::srgb(1.0, 0.55, 0.45);
 
 /// Holds the panel.
 #[derive(Component)]
@@ -170,7 +169,6 @@ fn rebuild(
                 ));
             b.quit();
         }
-        View::Result(r) => b.revealed(r),
     }
 }
 
@@ -179,7 +177,7 @@ fn srgb(c: [f32; 3]) -> Color {
 }
 
 /// A round cup seen from above: the brew, or empty.
-fn cup_dot(size: f32, colour: Option<[f32; 3]>) -> impl Bundle {
+pub(crate) fn cup_dot(size: f32, colour: Option<[f32; 3]>) -> impl Bundle {
     (
         Node {
             width: Val::Px(size),
@@ -277,120 +275,6 @@ impl Builder<'_, '_, '_> {
         ));
     }
 
-    fn revealed(&mut self, r: &Revealed) {
-        let row = self.row(10.0);
-        self.commands.spawn((
-            text(self.font, FONT_TITLE + 14.0, ACCENT, r.score.clone()),
-            ChildOf(row),
-        ));
-        self.commands.spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
-            Pickable::IGNORE,
-            ChildOf(row),
-            children![
-                text(self.font, BODY, TEXT, "Cup score"),
-                text(self.font, SMALL, TEXT_DIM, r.green.clone()),
-            ],
-        ));
-        self.line(BODY, TEXT, &r.quality);
-        for part in &r.parts {
-            self.part(part);
-        }
-        self.commands
-            .spawn((separator_across(), ChildOf(self.body)));
-        self.line(BODY, TEXT, &r.notes);
-        for d in &r.defects {
-            let colour = if r.defects[0] == "No defects." {
-                DONE
-            } else {
-                WARN
-            };
-            self.line(BODY, colour, d);
-        }
-        self.line(BODY, ACCENT, &format!("Next time: {}", r.advice));
-    }
-
-    /// Name, bar and percentage, with the measurement under it.
-    fn part(&mut self, part: &Part) {
-        let block = self
-            .commands
-            .spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-                Pickable::IGNORE,
-                ChildOf(self.body),
-            ))
-            .id();
-        let colour = if part.value >= crate::game::quality::GOOD_ENOUGH {
-            DONE
-        } else {
-            ACCENT
-        };
-        self.commands.spawn((
-            Node {
-                column_gap: Val::Px(8.0),
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            Pickable::IGNORE,
-            ChildOf(block),
-            children![
-                (
-                    Node {
-                        width: Val::Px(156.0),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                    children![text(self.font, BODY, TEXT, part.label)],
-                ),
-                (
-                    Node {
-                        flex_grow: 1.0,
-                        height: Val::Px(7.0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.10)),
-                    Pickable::IGNORE,
-                    children![(
-                        Node {
-                            width: Val::Percent(part.value.clamp(0.0, 1.0) * 100.0),
-                            ..default()
-                        },
-                        BackgroundColor(colour),
-                        Pickable::IGNORE,
-                    )],
-                ),
-                (
-                    Node {
-                        width: Val::Px(36.0),
-                        flex_shrink: 0.0,
-                        justify_content: JustifyContent::FlexEnd,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                    children![text(
-                        self.font,
-                        BODY,
-                        TEXT,
-                        format!("{:.0}%", part.value * 100.0)
-                    )],
-                ),
-            ],
-        ));
-        if let Some(detail) = &part.detail {
-            self.commands.spawn((
-                text(self.font, FONT_SMALL, TEXT_DIM, detail.clone()),
-                ChildOf(block),
-            ));
-        }
-    }
-
     /// The game panel is not up while cupping, so this panel offers the way out.
     fn quit(&mut self) {
         self.commands.spawn((
@@ -399,16 +283,4 @@ impl Builder<'_, '_, '_> {
             ChildOf(self.body),
         ));
     }
-}
-
-/// A thin horizontal rule.
-fn separator_across() -> impl Bundle {
-    (
-        Node {
-            height: Val::Px(1.0),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12)),
-        Pickable::IGNORE,
-    )
 }

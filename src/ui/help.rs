@@ -14,7 +14,7 @@ pub struct HelpOpen(pub bool);
 
 /// Every key and mouse action, grouped. The panel is built from this, and a test
 /// checks it against the real bindings.
-pub const HELP: [(&str, &[(&str, &str)]); 6] = [
+pub const HELP: [(&str, &[(&str, &str)]); 7] = [
     (
         "Stations",
         &[
@@ -73,6 +73,10 @@ pub const HELP: [(&str, &[(&str, &str)]); 6] = [
             ("Left Right", "choose a cup"),
             ("Enter", "pick your cup, then reveal"),
         ],
+    ),
+    (
+        "Result card (in the game)",
+        &[("Enter", "roast the same lot again"), ("O", "change lot")],
     ),
 ];
 
@@ -174,8 +178,8 @@ fn spawn_help(
             ChildOf(panel_id),
         ))
         .id();
-    // Two columns: Stations + Photo camera + Cupping + Display, then Machine + Roast.
-    let layout: [&[usize]; 2] = [&[0, 1, 5, 4], &[2, 3]];
+    // Two columns: Stations, Photo camera, Cupping, Display; Machine, Roast, Result.
+    let layout: [&[usize]; 2] = [&[0, 1, 5, 4], &[2, 3, 6]];
     for col in layout {
         let column = commands
             .spawn((
@@ -350,7 +354,8 @@ mod tests {
                 "Machine",
                 "Roast",
                 "Display",
-                "Cupping (in the game)"
+                "Cupping (in the game)",
+                "Result card (in the game)"
             ]
         );
     }
@@ -377,6 +382,12 @@ mod tests {
             crate::roaster::SPEED_KEYS,
             (KeyCode::BracketLeft, KeyCode::BracketRight)
         );
+    }
+
+    #[test]
+    fn the_result_card_key_matches_the_binding() {
+        assert_eq!(crate::ui::result::CHANGE_LOT_KEY, KeyCode::KeyO);
+        assert!(keys().contains(&"O"));
     }
 
     #[test]

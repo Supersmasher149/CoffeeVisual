@@ -76,11 +76,29 @@ pub fn polyline(
     model::downsample(&points, 1.0)
 }
 
+/// A roast as the graph draws it: from the running model or from a stored record.
+#[derive(Clone, Copy)]
+pub struct Trace<'a> {
+    pub curve: &'a [CurveSample],
+    pub turning_point: Option<(f32, f32)>,
+    pub first_crack: Option<f32>,
+}
+
+impl<'a> From<&'a ThermalModel> for Trace<'a> {
+    fn from(m: &'a ThermalModel) -> Self {
+        Self {
+            curve: m.curve(),
+            turning_point: m.turning_point(),
+            first_crack: m.first_crack_time(),
+        }
+    }
+}
+
 /// What goes on the graph.
 pub struct Scene<'a> {
     pub axes: Axes,
     /// The roast so far; `None` while nothing has been charged.
-    pub roast: Option<&'a ThermalModel>,
+    pub roast: Option<Trace<'a>>,
     pub ghost: &'a ThermalModel,
     pub warnings: &'a [Warning],
 }
@@ -164,19 +182,19 @@ pub fn paint(canvas: &mut Canvas, size: Vec2, scene: &Scene) -> Vec<Label> {
     let Some(roast) = scene.roast else {
         return labels;
     };
-    let curve = roast.curve();
+    let curve = roast.curve;
     let line = polyline(curve, 0.0, temp, axes, axes.temp, |s| s.et);
     canvas.line(&line, 1.5, ET_STROKE, ET);
     let line = polyline(curve, 0.0, temp, axes, axes.temp, |s| s.bt);
     canvas.line(&line, BT_WIDTH, Stroke::Solid, BT);
     // Before the turning point the probe is only catching up with the beans.
-    if let Some(t) = turn(roast) {
+    if let Some((t, _)) = roast.turning_point {
         let line = polyline(curve, t, ror, axes, ROR_RANGE, |s| s.ror);
         canvas.line(&line, 1.8, Stroke::Solid, ROR);
     }
 
     // Turning point: a triangle pointing down at the bottom of the dip.
-    if let Some((t, bt)) = roast.turning_point() {
+    if let Some((t, bt)) = roast.turning_point {
         let p = Vec2::new(model::x_of(temp, axes, t), model::y_of(temp, axes.temp, bt));
         canvas.convex(
             &[
@@ -191,7 +209,7 @@ pub fn paint(canvas: &mut Canvas, size: Vec2, scene: &Scene) -> Vec<Label> {
         labels.push(label(p.x + 6.0, y, s, Tone::Bright));
     }
     // First crack: a dashed upright through both plots and a diamond on the curve.
-    if let Some(t) = roast.first_crack_time() {
+    if let Some(t) = roast.first_crack {
         let x = model::x_of(temp, axes, t);
         for pane in [temp, ror] {
             canvas.line(
@@ -276,7 +294,7 @@ mod tests {
             SIZE,
             &Scene {
                 axes,
-                roast,
+                roast: roast.map(Trace::from),
                 ghost: &ghost,
                 warnings,
             },

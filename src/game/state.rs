@@ -138,6 +138,8 @@ pub struct RoastRecord {
     pub end: RoastEnd,
     /// BT, ET and RoR every roast second.
     pub curve: Vec<CurveSample>,
+    /// When and how low the probe turned after the charge.
+    pub turning_point: Option<(f32, f32)>,
     pub quality: QualityReport,
     /// Share of the green weight lost, 0..1.
     pub weight_loss: f32,
@@ -176,6 +178,15 @@ pub struct Batch {
     pub weighed: bool,
     pub bags: Option<Bags>,
     pub cup: Option<CupResult>,
+    /// The last batch of the same lot tasted before this one, set at the cupping.
+    pub previous: Option<PastCup>,
+}
+
+/// An earlier cupped batch, remembered for this playthrough only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PastCup {
+    pub number: u32,
+    pub score: f32,
 }
 
 impl Batch {
@@ -188,6 +199,7 @@ impl Batch {
             weighed: false,
             bags: None,
             cup: None,
+            previous: None,
         }
     }
 }
@@ -200,6 +212,8 @@ pub struct GameState {
     step: RoastStep,
     batch: Option<Batch>,
     batches: u32,
+    /// The latest tasted batch of each lot, by origin.
+    tasted: Vec<(&'static str, PastCup)>,
     notice: Option<Notice>,
     /// The emergency stop was hit; the abort it causes is reported as such.
     estop: bool,
@@ -214,6 +228,7 @@ impl Default for GameState {
             step: RoastStep::Loaded,
             batch: None,
             batches: 0,
+            tasted: Vec::new(),
             notice: None,
             estop: false,
         }
@@ -244,6 +259,14 @@ impl GameState {
 
     pub fn notice(&self) -> Option<Notice> {
         self.notice
+    }
+
+    /// Rewrites the batch in hand, for tests that need a record no roast would make.
+    #[cfg(test)]
+    pub fn tamper(&mut self, f: impl FnOnce(&mut Batch)) {
+        if let Some(b) = &mut self.batch {
+            f(b);
+        }
     }
 
     fn loaded(&self) -> bool {
@@ -325,6 +348,17 @@ impl GameState {
             Cupped => {
                 if let Some(b) = &mut self.batch {
                     b.cup = b.roast.as_ref().map(|r| cupping(&b.lot, &r.quality));
+                    if let Some(cup) = &b.cup {
+                        let now = PastCup {
+                            number: b.number,
+                            score: cup.score,
+                        };
+                        let origin = b.lot.origin;
+                        match self.tasted.iter_mut().find(|(o, _)| *o == origin) {
+                            Some((_, last)) => b.previous = Some(std::mem::replace(last, now)),
+                            None => self.tasted.push((origin, now)),
+                        }
+                    }
                 }
                 self.stage = Stage::Result;
                 Effect::default()
@@ -432,6 +466,7 @@ impl GameState {
         batch.roast = Some(RoastRecord {
             end,
             curve: cycle.heat.curve().to_vec(),
+            turning_point: cycle.heat.turning_point(),
             quality: roast_quality(&cycle.heat, &batch.lot, &SLICE_BRIEF),
             weight_loss,
             roasted_kg: batch.green_kg * (1.0 - weight_loss),

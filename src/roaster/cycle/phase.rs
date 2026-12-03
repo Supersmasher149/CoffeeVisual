@@ -175,6 +175,16 @@ impl RoastCycle {
         }
     }
 
+    /// Back to Idle with nothing of the last roast: no curve, no end, no drop readings.
+    pub(super) fn clear(&mut self) {
+        self.enter(RoastPhase::Idle);
+        self.heat = ThermalModel::cold();
+        self.end = None;
+        self.drop_bt = None;
+        self.drop_progress = None;
+        self.roast_len = None;
+    }
+
     /// Esc: back to Idle at once (the caller sends the emergency stop).
     pub fn abort(&mut self) {
         self.enter(RoastPhase::Idle);

@@ -1,25 +1,23 @@
 //! The Cupping station (slice task 10 of `docs/game-design.md` 6.1): the panel on the
 //! right at the tray, the cups on the tray itself and the keys that work them. It holds
 //! no rules and scores nothing: `game/cupping.rs` decides what may be picked and
-//! revealed, and every shown number comes from the batch's `CupResult` and
-//! `QualityReport`.
+//! revealed; the score then shows on the result card (`ui/result/`).
 //!
 //! Cups, panel buttons and keys all send a [`CupAction`]; revealing turns into the
 //! game's `Cupped` command.
 //!
 //! - `model.rs`: what the panel says, as plain data (unit-tested on real roasts).
 //! - `tray.rs`: the cups in the 3D scene (hover, pick, coffee colour).
-//! - `tour.rs`: `COFFEEVISUAL_CUP_SHOTS`, headless screenshots of four roasts.
+//! - `tour.rs`: `COFFEEVISUAL_CUP_SHOTS`, headless screenshots of six roasts.
 
 mod model;
 mod panel;
 mod tour;
 mod tray;
 
+pub(super) use panel::cup_dot;
 #[cfg(test)]
 pub use panel::{CupButton, CupPanelRoot};
-#[cfg(test)]
-pub use tour::scenarios;
 
 use crate::game::cupping::{cup_keys, holds_arrows};
 use crate::game::{CupAction, GameCommand, GameState, Tasting};

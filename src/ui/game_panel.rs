@@ -1,8 +1,7 @@
-//! PLACEHOLDER game UI (slice task 7): a Play button, one small panel with confirm
-//! buttons that walk the loop, and the hint that says why a station is closed. The
-//! result card (slice task 11) replaces the panel; Play and the hint stay. Choosing a
-//! lot is the Buy station's (`buy.rs`), the Bench station is `bench.rs`, the Cupping
-//! station `cupping/`.
+//! The game's own chrome: the Play button, the Roast stage's panel (what to do at the
+//! machine, Change lot, Quit to demo) and the hint that says why a station is closed.
+//! The other stages have panels of their own: Buy (`buy.rs`), Bench (`bench.rs`),
+//! Cupping (`cupping/`) and the result card (`result/`).
 //!
 //! No rules here: the panel is [`panel_model`] of the [`GameState`], and every button
 //! sends a [`GameCommand`].
@@ -11,7 +10,6 @@ use super::buy;
 use super::hud::RoastHud;
 use super::style::*;
 use super::{UiPointer, UiSlots};
-use crate::game::cupping::holds_arrows;
 use crate::game::{GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{CameraMode, CameraRig, RoastPhase, Station, StationRequest};
 use bevy::prelude::*;
@@ -27,76 +25,39 @@ const HINT_SECS: f32 = 3.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelModel {
     pub title: String,
-    /// Which later station replaces this placeholder.
-    pub replaced_by: &'static str,
     pub notice: Option<&'static str>,
     pub lines: Vec<String>,
     pub buttons: Vec<(String, GameCommand)>,
 }
 
-/// The placeholder panel for this point of the game; none in the demo, nor while
-/// choosing a lot (the Buy station's cards, `buy.rs`).
+/// The Roast stage's panel; none at any other point of the game, nor in the demo.
 pub fn panel_model(game: &GameState) -> Option<PanelModel> {
-    if !game.playing() || game.stage() == Stage::ChooseLot {
+    if !game.playing() || game.stage() != Stage::Roast {
         return None;
     }
-    let mut lines = Vec::new();
-    let mut buttons = Vec::new();
-    let batch = game.batch();
-    let number = batch.map_or(0, |b| b.number);
-    let (title, replaced_by) = match game.stage() {
-        Stage::ChooseLot => return None,
-        Stage::Roast => {
-            let origin = batch.map_or("", |b| b.lot.origin);
-            lines.push(match game.step() {
-                RoastStep::Loaded => format!("{origin}, 12 kg green. Press Start (Enter)."),
-                RoastStep::Heating { phase } => match phase {
-                    RoastPhase::Preheat => "Preheating the drum.".to_owned(),
-                    RoastPhase::Charge => "Beans are going into the drum.".to_owned(),
-                    _ => "Roasting. Steer with the arrow keys; Enter drops.".to_owned(),
-                },
-                RoastStep::Cooling => {
-                    "Dropped. The Bench opens when the beans are cool (Enter skips).".to_owned()
-                }
-            });
-            if game.step() == RoastStep::Loaded {
-                buttons.push(("Change lot".to_owned(), GameCommand::ChangeLot));
-            }
-            // The roast HUD (`hud/`) is this station's real UI; the panel keeps the
-            // instructions and buttons.
-            (format!("Roast batch {number}: {origin}"), "")
-        }
-        // The Bench and Cupping stations have panels of their own (`bench.rs`,
-        // `cupping/`).
-        Stage::Bench | Stage::Cup => return None,
-        Stage::Result => {
-            if let Some(b) = batch
-                && let (Some(r), Some(bags), Some(cup)) = (&b.roast, b.bags, &b.cup)
-            {
-                lines.push(format!(
-                    "Cup score {:.1} (green {:.0})",
-                    cup.score, b.lot.green_score
-                ));
-                lines.push(format!(
-                    "Roast quality {:.0}%, loss {:.1}%, {} bags",
-                    r.quality.total * 100.0,
-                    r.weight_loss * 100.0,
-                    bags.count
-                ));
-                lines.push(format!("Notes: {}", cup.notes.join(", ")));
-                lines.extend(r.quality.defects.iter().map(|d| format!("{}.", d.reason)));
-                lines.push(cup.advice.clone());
-            }
-            buttons.push(("Roast again".to_owned(), GameCommand::RoastAgain));
-            buttons.push(("Change lot".to_owned(), GameCommand::ChangeLot));
-            (format!("Result: batch {number}"), "result card")
+    let batch = game.batch()?;
+    let origin = batch.lot.origin;
+    let line = match game.step() {
+        RoastStep::Loaded => format!("{origin}, 12 kg green. Press Start (Enter)."),
+        RoastStep::Heating { phase } => match phase {
+            RoastPhase::Preheat => "Preheating the drum.".to_owned(),
+            RoastPhase::Charge => "Beans are going into the drum.".to_owned(),
+            _ => "Roasting. Steer with the arrow keys; Enter drops.".to_owned(),
+        },
+        RoastStep::Cooling => {
+            "Dropped. The Bench opens when the beans are cool (Enter skips).".to_owned()
         }
     };
+    let mut buttons = Vec::new();
+    if game.step() == RoastStep::Loaded {
+        buttons.push(("Change lot".to_owned(), GameCommand::ChangeLot));
+    }
+    // The roast HUD (`hud/`) is this station's real UI; the panel keeps the
+    // instructions and buttons.
     Some(PanelModel {
-        title,
-        replaced_by,
+        title: format!("Roast batch {}: {origin}", batch.number),
         notice: game.notice().map(|n| n.message()),
-        lines,
+        lines: vec![line],
         buttons,
     })
 }
@@ -111,17 +72,16 @@ pub fn hint_for(game: &GameState, station: Station) -> Option<String> {
 struct PlayButton;
 
 /// Where a side panel (`M`) sits: below the progress strip, on the right or, while
-/// the roast graph or the cupping panel has that side, on the left.
+/// the roast graph has that side, on the left.
 pub(super) fn dodge_hud<M: Component>(
     mut commands: Commands,
     hud: Res<RoastHud>,
     rig: Res<CameraRig>,
     slots: Res<UiSlots>,
-    game: Res<GameState>,
     mut root: Query<(Entity, &mut Node, &ChildOf), With<M>>,
 ) {
-    // The roast graph, and at the Cupping tray the cupping panel, take the right.
-    let aside = hud.visible(rig.shown(), false) || holds_arrows(&game, rig.shown());
+    // The roast graph takes the right.
+    let aside = hud.visible(rig.shown(), false);
     for (entity, mut node, parent) in &mut root {
         let slot = if aside {
             slots.top_left
@@ -161,6 +121,13 @@ pub struct GameButton(pub GameCommand);
 
 #[derive(Component)]
 pub(super) struct HintBox;
+
+/// The full-width row the hint is centred in.
+#[derive(Component)]
+pub(super) struct HintRow;
+
+/// Where the hint row sits in the top-centre slot: under the station tabs.
+pub(super) const HINT_TOP: f32 = MARGIN + 148.0;
 
 #[derive(Component)]
 struct HintText;
@@ -205,9 +172,10 @@ fn spawn(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>, rig: Re
     // Under the station tabs.
     let row = commands
         .spawn((
+            HintRow,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(MARGIN + 148.0),
+                top: Val::Px(HINT_TOP),
                 left: Val::Px(0.0),
                 right: Val::Px(0.0),
                 justify_content: JustifyContent::Center,
@@ -279,14 +247,6 @@ fn rebuild(
     let line = |commands: &mut Commands, size: f32, color: Color, s: String| {
         commands.spawn((text(&font, size, color, s), ChildOf(body)));
     };
-    if !model.replaced_by.is_empty() {
-        line(
-            &mut commands,
-            FONT_SMALL,
-            TEXT_DIM,
-            format!("PLACEHOLDER until the {}", model.replaced_by),
-        );
-    }
     line(&mut commands, FONT_BODY + 1.0, TEXT, model.title);
     if let Some(n) = model.notice {
         line(&mut commands, FONT_BODY - 1.0, ACCENT, n.to_owned());
@@ -294,15 +254,8 @@ fn rebuild(
     for s in model.lines {
         line(&mut commands, FONT_BODY - 1.0, TEXT, s);
     }
-    for (i, (label, cmd)) in model.buttons.into_iter().enumerate() {
-        let kind = if i == 0 && cmd != GameCommand::ChangeLot {
-            ButtonKind::Primary
-        } else {
-            ButtonKind::Normal
-        };
-        commands
-            .spawn((GameButton(cmd), toggle_button(&font, &label), ChildOf(body)))
-            .insert(UiButton(kind));
+    for (label, cmd) in model.buttons {
+        commands.spawn((GameButton(cmd), toggle_button(&font, &label), ChildOf(body)));
     }
     commands.spawn((
         GameButton(GameCommand::Quit),
@@ -403,8 +356,6 @@ mod tests {
             for (label, cmd) in &m.buttons {
                 assert!(game.check(*cmd).is_ok(), "{label} is refused");
             }
-            let roast = game.stage() == Stage::Roast;
-            assert_eq!(m.replaced_by.is_empty(), roast);
             m
         };
         assert_eq!(panel_model(&game), None, "the Buy station's cards instead");

@@ -1,120 +1,18 @@
-//! `COFFEEVISUAL_CUP_SHOTS=<dir>` (with `COFFEEVISUAL_HEADLESS=1`): four batches roasted
-//! through the real game and cycle at 48x (great, baked, underdeveloped, scorched),
-//! each shot at the tray as poured, with the cup picked and revealed, then exit.
+//! `COFFEEVISUAL_CUP_SHOTS=<dir>` (with `COFFEEVISUAL_HEADLESS=1`): the scripted
+//! roasts of `game/scenarios.rs` (great, baked, underdeveloped, scorched, too hot, timed
+//! out) through the real game and cycle at 48x, each shot at the tray as poured, with
+//! the cup picked and on the result card, then exit.
 //! Add `COFFEEVISUAL_SCENERY=0` for the panel on its own and
 //! `COFFEEVISUAL_SIZE=1920x1080` for the larger size.
 
-use crate::game::thermal::Recipe;
-use crate::game::{COLOMBIA, CupAction, GameCommand, GameState, Stage};
+use crate::game::scenarios::scenarios;
+use crate::game::{COLOMBIA, CardGate, CupAction, GameCommand, GameState, Stage};
 use crate::roaster::{
     BeanSettling, CameraMode, CameraRig, CycleAction, HeadlessTarget, RoastCycle, RoastPhase,
-    SettingsRequest, Station, StationRequest, capture,
+    RoasterCommand, SettingsRequest, Station, StationRequest, capture,
 };
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-
-/// When a scenario's beans are dropped.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum DropAt {
-    /// Roast seconds.
-    Time(f32),
-    /// Seconds after first crack.
-    AfterCrack(f32),
-}
-
-/// One way of roasting the batch.
-#[derive(Clone, Debug)]
-pub struct Scenario {
-    pub name: &'static str,
-    pub recipe: Recipe,
-    pub drop: DropAt,
-}
-
-fn map_gas(f: impl Fn(f32, f32) -> f32) -> Recipe {
-    let auto = Recipe::default_auto();
-    Recipe {
-        gas: auto.gas.iter().map(|&(t, g)| (t, f(t, g))).collect(),
-        ..auto
-    }
-}
-
-/// The four roasts the station has to read well for.
-pub fn scenarios() -> Vec<Scenario> {
-    vec![
-        Scenario {
-            name: "great",
-            recipe: Recipe::default_auto(),
-            drop: DropAt::Time(540.0),
-        },
-        // The gas is cut for a minute in the middle, then pushed to catch up.
-        Scenario {
-            name: "baked",
-            recipe: map_gas(|t, g| match t {
-                210.0 => 0.0,
-                270.0.. => g + 15.0,
-                _ => g,
-            }),
-            drop: DropAt::Time(520.0),
-        },
-        Scenario {
-            name: "underdeveloped",
-            recipe: Recipe::default_auto(),
-            drop: DropAt::AfterCrack(5.0),
-        },
-        // A hot charge with the airflow shut and the gas held high, then cut. (The
-        // charge stays under the 235 °C at which the beans are dropped for you.)
-        Scenario {
-            name: "scorched",
-            recipe: Recipe {
-                charge_temp: 232.0,
-                air: vec![(0.0, 0.0)],
-                gas: vec![(0.0, 80.0), (200.0, 80.0), (240.0, 30.0)],
-                ..Recipe::default_auto()
-            },
-            drop: DropAt::Time(380.0),
-        },
-    ]
-}
-
-impl Scenario {
-    /// Whether it is time to drop the beans of a running roast.
-    fn ripe(&self, cycle: &RoastCycle) -> bool {
-        let t = cycle.heat.elapsed();
-        match self.drop {
-            DropAt::Time(at) => t >= at,
-            DropAt::AfterCrack(after) => cycle
-                .heat
-                .first_crack_time()
-                .is_some_and(|c| t >= c + after),
-        }
-    }
-
-    /// The game with this scenario's first batch bagged and poured, driven by hand.
-    #[cfg(test)]
-    pub fn poured(&self) -> GameState {
-        let mut game = GameState::default();
-        let mut cycle = RoastCycle::default();
-        cycle.recipe = self.recipe.clone();
-        game.apply(GameCommand::Play).unwrap();
-        game.apply(GameCommand::ChooseLot(COLOMBIA)).unwrap();
-        for _ in 0..3 {
-            cycle.press_enter();
-            game.observe(&cycle);
-        }
-        while cycle.phase == RoastPhase::Roast && !self.ripe(&cycle) {
-            cycle.step(0.25);
-        }
-        if cycle.phase == RoastPhase::Roast {
-            cycle.press_enter();
-        }
-        game.observe(&cycle);
-        cycle.step(400.0);
-        game.observe(&cycle);
-        game.apply(GameCommand::Weighed).unwrap();
-        game.apply(GameCommand::Bagged).unwrap();
-        game
-    }
-}
 
 #[derive(Clone, Copy)]
 enum Step {
@@ -122,11 +20,15 @@ enum Step {
     Cycle(CycleAction),
     Station(Station),
     Cup(CupAction),
-    /// Give the roaster this scenario's recipe.
+    /// Give the roaster this scenario's recipe, and say who steers.
     Recipe(usize),
+    /// The gas and airflow of a scenario roasted by hand.
+    Dials(usize),
     /// Drop the beans when the scenario says so (or let the recipe's drop happen).
     Drop(usize),
     Until(Stage),
+    /// Wait until the result card takes input (its buttons are no longer grey).
+    CardUp,
     Shot(usize, &'static str),
 }
 
@@ -141,6 +43,7 @@ fn script() -> Vec<Step> {
         }));
         steps.extend([
             Recipe(i),
+            Dials(i),
             Cycle(CycleAction::Next),
             Drop(i),
             Until(Stage::Bench),
@@ -163,8 +66,16 @@ fn script() -> Vec<Step> {
             Shot(i, "picked"),
             Cup(CupAction::Reveal),
             Until(Stage::Result),
+            CardUp,
             Shot(i, "result"),
         ]);
+        if i == 0 || i == 5 {
+            steps.extend([
+                Station(self::Station::Room),
+                Shot(i, "result_from_the_room"),
+                Station(self::Station::Cupping),
+            ]);
+        }
     }
     steps
 }
@@ -192,6 +103,7 @@ struct Out<'w> {
     camera: MessageWriter<'w, StationRequest>,
     cup: MessageWriter<'w, CupAction>,
     settings: MessageWriter<'w, SettingsRequest>,
+    machine: MessageWriter<'w, RoasterCommand>,
     exit: MessageWriter<'w, AppExit>,
 }
 
@@ -225,6 +137,7 @@ fn run(
     mut cycle: ResMut<RoastCycle>,
     rig: Res<CameraRig>,
     settling: Res<BeanSettling>,
+    card: Res<CardGate>,
     target: Option<Res<HeadlessTarget>>,
 ) {
     if settling.0 {
@@ -259,6 +172,7 @@ fn run(
             }
         }
         Step::Until(stage) => game.stage() == stage,
+        Step::CardUp => card.armed(),
         _ => true,
     };
     if !done {
@@ -275,11 +189,20 @@ fn run(
         Step::Station(s) => drop(out.camera.write(StationRequest(CameraMode::Station(s)))),
         Step::Cup(a) => drop(out.cup.write(a)),
         Step::Recipe(i) => {
-            cycle.recipe = scenarios()[i].recipe.clone();
+            let scenario = &scenarios()[i];
+            cycle.recipe = scenario.recipe.clone();
             out.settings.write(SettingsRequest::Speed(48.0));
+            out.settings
+                .write(SettingsRequest::Auto(scenario.manual.is_none()));
+        }
+        Step::Dials(i) => {
+            if let Some((gas, air)) = scenarios()[i].manual {
+                out.machine.write(RoasterCommand::SetGas(gas));
+                out.machine.write(RoasterCommand::SetAir(air));
+            }
         }
         Step::Drop(_) => wait = 1,
-        Step::Until(_) => {}
+        Step::Until(_) | Step::CardUp => {}
         Step::Shot(i, what) => {
             let name = scenarios()[i].name;
             let summary = game.batch().and_then(|b| {

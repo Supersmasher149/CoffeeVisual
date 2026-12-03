@@ -5,6 +5,7 @@
 //! Warnings come from [`roast_quality`], the same detection the final report uses; no
 //! threshold is repeated here.
 
+use crate::game::quality::Defect;
 use crate::game::quality::{FLICK_LATE, ROR_HALF_WINDOW, fmt_time};
 use crate::game::thermal::SAMPLE_INTERVAL;
 use crate::game::{Brief, CurveSample, DefectKind, Lot, Recipe, ThermalModel, roast_quality};
@@ -304,6 +305,18 @@ fn words(kind: DefectKind, time: Option<f32>, first_crack: Option<f32>) -> Strin
         }
         DefectKind::Underdeveloped => "UNDERDEVELOPED: dropped too soon".to_owned(),
     }
+}
+
+/// The graph's marks for the defects of a finished roast's report.
+pub fn marks(defects: &[Defect], first_crack: Option<f32>) -> Vec<Warning> {
+    defects
+        .iter()
+        .map(|d| Warning {
+            kind: d.kind,
+            time: d.time,
+            text: words(d.kind, d.time, first_crack),
+        })
+        .collect()
 }
 
 /// The warnings for the roast in `model`.
