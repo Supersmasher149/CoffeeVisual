@@ -1,8 +1,8 @@
 //! PLACEHOLDER game UI (slice task 7): a Play button, one small panel with confirm
 //! buttons that walk the loop, and the hint that says why a station is closed. The
-//! Cupping station and the result card (slice tasks 10 and 11) replace the panel;
-//! Play and the hint stay. Choosing a lot is the Buy station's (`buy.rs`), the Bench
-//! station is `bench.rs`.
+//! result card (slice task 11) replaces the panel; Play and the hint stay. Choosing a
+//! lot is the Buy station's (`buy.rs`), the Bench station is `bench.rs`, the Cupping
+//! station `cupping/`.
 //!
 //! No rules here: the panel is [`panel_model`] of the [`GameState`], and every button
 //! sends a [`GameCommand`].
@@ -11,7 +11,8 @@ use super::buy;
 use super::hud::RoastHud;
 use super::style::*;
 use super::{UiPointer, UiSlots};
-use crate::game::{BAG_GRAMS, GameCommand, GameState, RoastStep, Stage};
+use crate::game::cupping::holds_arrows;
+use crate::game::{GameCommand, GameState, RoastStep, Stage};
 use crate::roaster::{CameraMode, CameraRig, RoastPhase, Station, StationRequest};
 use bevy::prelude::*;
 
@@ -65,18 +66,9 @@ pub fn panel_model(game: &GameState) -> Option<PanelModel> {
             // instructions and buttons.
             (format!("Roast batch {number}: {origin}"), "")
         }
-        // The Bench station has its own panel (`bench.rs`).
-        Stage::Bench => return None,
-        Stage::Cup => {
-            if let Some(bags) = batch.and_then(|b| b.bags) {
-                lines.push(format!(
-                    "{} bags of {BAG_GRAMS:.0} g, {} g left over.",
-                    bags.count, bags.left_over_g
-                ));
-            }
-            buttons.push(("Cup it".to_owned(), GameCommand::Cupped));
-            (format!("Cup batch {number}"), "Cupping station")
-        }
+        // The Bench and Cupping stations have panels of their own (`bench.rs`,
+        // `cupping/`).
+        Stage::Bench | Stage::Cup => return None,
         Stage::Result => {
             if let Some(b) = batch
                 && let (Some(r), Some(bags), Some(cup)) = (&b.roast, b.bags, &b.cup)
@@ -119,15 +111,17 @@ pub fn hint_for(game: &GameState, station: Station) -> Option<String> {
 struct PlayButton;
 
 /// Where a side panel (`M`) sits: below the progress strip, on the right or, while
-/// the roast graph has that side, on the left.
+/// the roast graph or the cupping panel has that side, on the left.
 pub(super) fn dodge_hud<M: Component>(
     mut commands: Commands,
     hud: Res<RoastHud>,
     rig: Res<CameraRig>,
     slots: Res<UiSlots>,
+    game: Res<GameState>,
     mut root: Query<(Entity, &mut Node, &ChildOf), With<M>>,
 ) {
-    let aside = hud.visible(rig.shown(), false);
+    // The roast graph, and at the Cupping tray the cupping panel, take the right.
+    let aside = hud.visible(rig.shown(), false) || holds_arrows(&game, rig.shown());
     for (entity, mut node, parent) in &mut root {
         let slot = if aside {
             slots.top_left

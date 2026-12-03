@@ -13,7 +13,7 @@ mod demo;
 mod knobs;
 #[cfg(test)]
 pub use controls::PART_KEYS;
-pub use controls::{DIAL_KEYS, RoasterCommand, RoasterControls};
+pub use controls::{DIAL_KEYS, DialKeys, RoasterCommand, RoasterControls};
 #[allow(unused_imports)] // for the later game state and HUD
 pub use cycle::{
     CurrentLot, CycleAction, CycleDrive, CycleGate, PAUSE_KEY, RoastCycle, RoastEnd, SPEED_KEYS,

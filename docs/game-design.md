@@ -211,6 +211,8 @@ cup_score = green_score - 8 * (1 - roast_quality) - age_penalty
 
 **What it does for the player.** It is the loop's *learning moment*: the card says "Baked: your RoR crashed at 6:10 (graph attached). Next time hold the gas until first crack." That line is the "one more batch" hook.
 
+> **As built (slice task 10, Cupping station).** The tray keeps its place on the bench and the Cupping framing. Two of its six cups are filled: the new batch and, beside it, a reference at the brief's target colour; the other four stay empty (no earlier batch of the lot is kept yet). There is no slurp action, no flavour chips and no steam. The digits stay station keys, so cups are chosen with Left / Right and Enter (first Enter picks your cup, the next reveals) or by clicking a cup or its chip in the panel; at this station in the game the arrows therefore do not move gas or airflow, and the bar's Gas / Air buttons are greyed. Only the batch's own cup can be revealed. The panel shows the cup score, the four parts of the roast quality, notes, defects and the advice line, all taken from the roast's report; "Roast again" and "Change lot" stay on the result card (task 11), which moves to the left at the tray. With the scenery off the panel alone does the job.
+>
 > **Technical notes.** The tray exists in `scenery/extras.rs` (six cups, two spoons, at x 3.0, z -1.9 on the bench top, at the right end of the bench; the scale is at x 1.75 at the left end). Two distinct camera framings of one bench keep the stations separate without new geometry; open question 3 asks if the cupping tray should move or get its own table.
 
 ### 3.5 Orders and briefs
@@ -285,7 +287,7 @@ The game is playable with the mouse alone; keyboard shortcuts match the existing
 | Buy | Hover a sack to read its card; click to select; click Buy | Left/Right to cycle lots, `Enter` buy |
 | Roast | Drag the gas and airflow knobs (or scroll over them); click the trier, drop lever and gates; drag on the graph to read values | `W/S` gas up and down, `A/D` (or `Q/E`) airflow, `T` trier, `Space` drop (asks twice for irreversible actions), `Backspace` reset, `-`/`+` speed, `Space` hold to pause |
 | Bench | Click Weigh, Bag it, then Done | `Enter` to confirm each step |
-| Cupping | Click a cup, hold to slurp, click flavour chips | `1` to `6` select cup, hold `Space` to slurp |
+| Cupping | Click a cup, hold to slurp, click flavour chips | `1` to `6` select cup, hold `Space` to slurp (as built: Left / Right and Enter, no slurp; see 3.4) |
 | Room | Click ledger rows, order cards, End day | `Enter` end day |
 | Photo | Left-drag orbit, scroll zoom | `F/B/L/R/T/G` snap views (as today), `H` hides the HUD |
 

@@ -12,6 +12,8 @@
 //! - the game's Play button, placeholder panel and closed-station hint
 //!   (`game_panel.rs`); the Bench stage's panel in the same place (`bench.rs`)
 //! - right, under the progress strip, at Buy: the lot cards (`buy.rs`)
+//! - right, at the Cupping station: the cupping panel and the cups on the tray
+//!   (`cupping/`)
 //!
 //! # Adding a panel or button (for example a settings pop-up)
 //!
@@ -36,10 +38,13 @@ mod bench;
 pub use bench::{BenchButton, BenchInput, BenchTrack};
 pub mod buy;
 mod controlbar;
+mod cupping;
 mod game_panel;
 mod help;
 #[cfg(test)]
 pub use buy::BuyButton;
+#[cfg(test)]
+pub use cupping::{CupButton, KEYS as CUP_KEYS};
 #[cfg(test)]
 pub use game_panel::GameButton;
 mod hud;
@@ -98,6 +103,7 @@ impl Plugin for UiPlugin {
                 bench::BenchUiPlugin,
                 hud::HudPlugin,
                 buy::BuyPlugin,
+                cupping::CuppingPlugin,
             ))
             .add_systems(Startup, spawn_root)
             .add_systems(PreUpdate, track_pointer.after(PickingSystems::Hover))

@@ -14,7 +14,7 @@ pub struct HelpOpen(pub bool);
 
 /// Every key and mouse action, grouped. The panel is built from this, and a test
 /// checks it against the real bindings.
-pub const HELP: [(&str, &[(&str, &str)]); 5] = [
+pub const HELP: [(&str, &[(&str, &str)]); 6] = [
     (
         "Stations",
         &[
@@ -65,6 +65,14 @@ pub const HELP: [(&str, &[(&str, &str)]); 5] = [
     (
         "Display",
         &[("S", "settings"), ("F3", "FPS counter"), ("H", "this help")],
+    ),
+    (
+        "Cupping (in the game)",
+        &[
+            ("Click", "a cup on the tray or its chip"),
+            ("Left Right", "choose a cup"),
+            ("Enter", "pick your cup, then reveal"),
+        ],
     ),
 ];
 
@@ -166,8 +174,8 @@ fn spawn_help(
             ChildOf(panel_id),
         ))
         .id();
-    // Two columns: Stations + Photo camera + Display, then Machine + Roast.
-    let layout: [&[usize]; 2] = [&[0, 1, 4], &[2, 3]];
+    // Two columns: Stations + Photo camera + Cupping + Display, then Machine + Roast.
+    let layout: [&[usize]; 2] = [&[0, 1, 5, 4], &[2, 3]];
     for col in layout {
         let column = commands
             .spawn((
@@ -322,6 +330,7 @@ mod tests {
             "Enter",
             "Up Down",
             "Right Left",
+            "Left Right",
             ".",
             "[ ]",
             "M",
@@ -335,7 +344,14 @@ mod tests {
         let groups: Vec<_> = HELP.iter().map(|(g, _)| *g).collect();
         assert_eq!(
             groups,
-            ["Stations", "Photo camera", "Machine", "Roast", "Display"]
+            [
+                "Stations",
+                "Photo camera",
+                "Machine",
+                "Roast",
+                "Display",
+                "Cupping (in the game)"
+            ]
         );
     }
 

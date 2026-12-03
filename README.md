@@ -21,11 +21,13 @@ To build a double-clickable app, make sure Python 3 is installed, then run `scri
 
 ## Playing
 
-The app opens as a hands-off demo. Click **Play the game** (top left) to play the loop: choose a lot of green coffee, roast it, weigh and bag it, cup it, then roast again or change lot. Stations open as their input arrives (a greyed tab says why when you point at it), and **Quit to demo** leaves. The Cupping station and the result card are still placeholder panels.
+The app opens as a hands-off demo. Click **Play the game** (top left) to play the loop: choose a lot of green coffee, roast it, weigh and bag it, cup it, then roast again or change lot. Stations open as their input arrives (a greyed tab says why when you point at it), and **Quit to demo** leaves. The result card is still a placeholder panel.
 
 At **Buy** two lots are on sale, each with a card (green score, moisture, density, how it roasts, and a price that is only a label): Colombia, the easy one, and Brazil, wet and slow. The sacks stencilled with that origin light up when you point at them or their card; click either to pick, or use `←` `→`, then press **Buy** or `Enter`. The sack is "carried to the hopper" for about a second (any key or click skips) and the camera flies to the roaster. You can come back and swap lots until the roast starts. With the scenery off the cards do everything.
 
 At the **Bench** you close the batch in three confirms, each a button, `Enter` or a click on the scale: **Weigh** (the scale and the panel count up to the roasted weight, then show the weight loss and whether it is in the normal 12-20%), **Bag it** (340 g retail bags stack up on the bench, up to 12 of them; the panel gives the exact count and the grams left over) and **Done**, which takes you to the cupping tray. The bags stay on the bench until the next batch.
+
+At the **Cupping** tray your batch is poured beside a cup roasted to the target colour: pick your cup (click it, or `Left`/`Right` and `Enter`), then reveal the cup score, its four parts, tasting notes, any defects and one thing to change next time.
 
 - Aborting (`Esc`) while preheating keeps the beans; aborting or hitting the emergency stop while the beans roast throws that batch out and reloads the lot.
 - After the drop the roast is yours: aborting the cooling just sends it to the bench.
@@ -54,6 +56,7 @@ The control bar along the bottom has a button for every key below, and the strip
 | `Enter` | Start the roast, skip to the next phase (during the Roast phase this is the drop), or start a new roast after Done |
 | `Up` `Down` | Gas up / down by 5% |
 | `Right` `Left` | Airflow up / down by 5% |
+| `Left` `Right`, `Enter` or click | At the Cupping station in the game: choose a cup, then reveal the score (the arrows leave gas and airflow alone there) |
 | `.` | Pause / resume the roast clock |
 | `M` | Show or hide the roast graph: bean and air temperature and rate of rise against a target, warnings and development (at the Roast station, or on demand in Photo mode) |
 | `[` `]` | Slower / faster game speed (1x, 3x, 6x, 12x) |

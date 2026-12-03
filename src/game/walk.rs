@@ -4,14 +4,18 @@
 
 use super::bench::{BenchDesk, BenchStep, STACK_MAX};
 use super::buy::SHELF;
-use super::{BRAZIL, COLOMBIA, GameCommand, GameState, Lot, Notice, RoastStep, Stage};
+use super::cupping::BATCH_CUP;
+use super::{
+    BRAZIL, COLOMBIA, CupAction, GameCommand, GameState, Lot, Notice, RoastStep, Stage, Tasting,
+};
 use crate::roaster::{
-    BeanSettling, CameraMode, CameraRig, CurrentLot, CycleAction, RoastCycle, RoastPhase,
-    RoasterCommand, SettingsRequest, Station, StationAccess, StationRequest, smoke_app,
+    BeanSettling, CameraMode, CameraRig, CurrentLot, CycleAction, DialKeys, RoastCycle, RoastPhase,
+    RoasterCommand, RoasterControls, SettingsRequest, Station, StationAccess, StationRequest,
+    smoke_app,
 };
 use crate::scenery::SceneryRequest;
 use crate::scenery::bench_station::{BenchProps, ScalePad, StackBag};
-use crate::ui::{BenchButton, BenchInput, BuyButton, GameButton};
+use crate::ui::{BenchButton, BenchInput, BuyButton, CUP_KEYS, CupButton, GameButton};
 use bevy::input::InputSystems;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::picking::PickingSystems;
@@ -89,6 +93,20 @@ fn press_bench(app: &mut App, button: BenchButton) {
         .map(|(e, _)| e)
         .collect();
     assert_eq!(found.len(), 1, "one button for {button:?}");
+    app.world_mut().resource_mut::<ToPress>().0 = Some(found[0]);
+    run(app, 4);
+}
+
+/// Presses the cupping panel's button that sends `action`.
+fn press_cup(app: &mut App, action: CupAction) {
+    let found: Vec<Entity> = app
+        .world_mut()
+        .query::<(Entity, &CupButton)>()
+        .iter(app.world())
+        .filter(|(_, b)| b.0 == action)
+        .map(|(e, _)| e)
+        .collect();
+    assert_eq!(found.len(), 1, "one button for {action:?}");
     app.world_mut().resource_mut::<ToPress>().0 = Some(found[0]);
     run(app, 4);
 }
@@ -207,7 +225,12 @@ fn bench_to_result(app: &mut App) {
     press(app, GameCommand::Bagged);
     assert_eq!(open(app), [Cupping, Room]);
     assert_eq!(camera(app), at(Cupping));
-    press(app, GameCommand::Cupped);
+    assert_eq!(game(app).stage(), Stage::Cup);
+    // The score is not revealed before the batch's cup is picked.
+    press_cup(app, CupAction::Reveal);
+    assert_eq!(game(app).stage(), Stage::Cup);
+    press_cup(app, CupAction::Pick(BATCH_CUP));
+    press_cup(app, CupAction::Reveal);
     assert_eq!(game(app).stage(), Stage::Result);
     let b = game(app).batch().unwrap();
     assert!(b.roast.as_ref().unwrap().curve.len() > 300);
@@ -475,7 +498,9 @@ fn enter_and_the_scale_confirm_only_at_the_bench() {
     assert_eq!(phase(&app), RoastPhase::Done, "the machine is left alone");
     // The stack stays until the next batch.
     assert_eq!(count_shown::<StackBag>(&mut app), STACK_MAX as usize);
-    press(&mut app, GameCommand::Cupped);
+    landed(&mut app);
+    press_cup(&mut app, CupAction::Pick(BATCH_CUP));
+    press_cup(&mut app, CupAction::Reveal);
     press(&mut app, GameCommand::RoastAgain);
     run(&mut app, 3);
     assert_eq!(count_shown::<StackBag>(&mut app), 0);
@@ -513,4 +538,73 @@ fn the_bench_works_with_the_scenery_off() {
     send(&mut app, GameCommand::Play);
     run(&mut app, 5);
     assert_eq!(count_shown::<StackBag>(&mut app), 0);
+}
+
+/// The tray by keyboard: Left, Right and Enter work the cups only at the Cupping
+/// station, where the arrows leave the gas and airflow alone.
+#[test]
+fn cupping_by_keyboard_headless() {
+    use Station::*;
+    let mut app = bench_app();
+    send(&mut app, GameCommand::Play);
+    send(&mut app, GameCommand::ChooseLot(COLOMBIA));
+    roast_to_bench(&mut app);
+    send(&mut app, GameCommand::Weighed);
+    send(&mut app, GameCommand::Bagged);
+    run(&mut app, 30);
+    assert_eq!(camera(&app), at(Cupping));
+    let dials = |app: &App| {
+        let c = app.world().resource::<RoasterControls>();
+        (c.gas, c.air)
+    };
+    let picked = |app: &App| app.world().resource::<Tasting>().picked();
+    let before = dials(&app);
+    let [(left, _), (right, _), (enter, _), _] = CUP_KEYS;
+    tap(&mut app, right);
+    assert_eq!(picked(&app), Some(BATCH_CUP));
+    tap(&mut app, right);
+    assert_eq!(picked(&app), Some(BATCH_CUP + 1));
+    tap(&mut app, enter);
+    assert_eq!(
+        game(&app).stage(),
+        Stage::Cup,
+        "the target cannot be revealed"
+    );
+    tap(&mut app, left);
+    tap(&mut app, KeyCode::ArrowUp);
+    assert_eq!(dials(&app), before, "the arrows are the tray's here");
+    assert!(!app.world().resource::<DialKeys>().0);
+
+    // Away from the tray the keys do nothing to the cups.
+    send(&mut app, StationRequest(at(Room)));
+    run(&mut app, 30);
+    tap(&mut app, enter);
+    tap(&mut app, left);
+    assert_eq!(picked(&app), Some(BATCH_CUP));
+    assert_eq!(game(&app).stage(), Stage::Cup);
+    assert_ne!(dials(&app).1, before.1, "the arrows are the dials' again");
+
+    send(&mut app, StationRequest(at(Cupping)));
+    run(&mut app, 30);
+    tap(&mut app, enter);
+    assert_eq!(game(&app).stage(), Stage::Result);
+    assert!(game(&app).batch().unwrap().cup.is_some());
+    // The next batch starts with no cup picked, and the dials work off the tray.
+    press(&mut app, GameCommand::RoastAgain);
+    run(&mut app, 30);
+    assert_eq!(picked(&app), None);
+    let at_roast = dials(&app).0;
+    tap(&mut app, KeyCode::ArrowUp);
+    assert!(dials(&app).0 > at_roast);
+}
+
+/// In the demo the arrows turn the dials at the Cupping station as everywhere.
+#[test]
+fn the_demo_keeps_its_arrows_headless() {
+    let mut app = bench_app();
+    send(&mut app, StationRequest(at(Station::Cupping)));
+    run(&mut app, 30);
+    let gas = app.world().resource::<RoasterControls>().gas;
+    tap(&mut app, KeyCode::ArrowUp);
+    assert!(app.world().resource::<RoasterControls>().gas > gas);
 }

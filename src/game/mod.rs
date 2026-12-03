@@ -12,12 +12,15 @@
 //!   notes and the advice line.
 //! - `state.rs`: [`GameState`], the loop (choose lot, roast, weigh and bag, cup, result):
 //!   legal moves, station gating and what an abort does (slice task 7).
+//! - `cupping.rs`: the Cupping station's tray: cups, the pick-then-reveal rule and when
+//!   it borrows the arrow keys.
 //! - `plugin.rs`: [`GamePlugin`], which wires the state to the roast cycle and the cameras.
 //! - `tour.rs`: `COFFEEVISUAL_GAME_TOUR`, a headless walk of the loop with screenshots.
 
 pub mod bench;
 pub mod brief;
 pub mod buy;
+pub mod cupping;
 pub mod lot;
 mod plugin;
 #[allow(dead_code)] // some readings are for the station tasks
@@ -32,6 +35,7 @@ mod walk;
 #[allow(unused_imports)] // for the station tasks
 pub use brief::{Brief, SLICE_BRIEF};
 pub use buy::{BuyInput, BuyScreen};
+pub use cupping::{CupAction, Tasting};
 #[allow(unused_imports)] // for the station tasks
 pub use lot::{BRAZIL, COLOMBIA, Lot};
 pub use plugin::GamePlugin;
