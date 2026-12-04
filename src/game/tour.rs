@@ -413,7 +413,8 @@ const WAITS: &str = "COFFEEVISUAL_WAIT_SHOTS";
 
 pub(super) fn add(app: &mut App) {
     let asked = |name| std::env::var(name).ok().filter(|d: &String| !d.is_empty());
-    let scripts: [(_, fn() -> Vec<Step>); 3] = [
+    type Script = fn() -> Vec<Step>;
+    let scripts: [(_, Script); 3] = [
         ("COFFEEVISUAL_GAME_TOUR", script),
         ("COFFEEVISUAL_ROOM_SHOTS", room_script),
         (WAITS, wait_script),

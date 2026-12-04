@@ -240,6 +240,7 @@ fn set(t: &mut Mut<Text>, s: &str) {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn click(
     buttons: Query<(&Interaction, &ButtonState, &Leaves), (With<SkipButton>, Changed<Interaction>)>,
     mut ui: ResMut<UiPointer>,

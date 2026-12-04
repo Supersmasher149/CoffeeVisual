@@ -10,7 +10,7 @@ use crate::ui::{SkipButton, SpeedButton};
 const FRAME: f32 = 0.1;
 
 fn settings(app: &App) -> Settings {
-    app.world().resource::<Settings>().clone()
+    *app.world().resource::<Settings>()
 }
 
 /// A settled app at the default speed, with the keyboard stand-in.

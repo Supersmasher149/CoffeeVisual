@@ -16,6 +16,7 @@ use bevy::prelude::Resource;
 
 /// Nothing the player can only watch lasts longer than this, in real seconds: preheat
 /// with charge, and drop with cooling and the fly-over to the Bench.
+#[cfg(test)]
 pub const MAX_WAIT: f32 = 8.0;
 
 /// Whether the game has asked for quick waits (it does while it is being played).

@@ -57,7 +57,8 @@ The control bar along the bottom has a button for every key below, and the strip
 | `Backspace` | Reset the machine to its startup state |
 | `←` `→`, `Enter` (at Buy, while choosing a lot) | Pick a lot, buy it. There they do not touch the airflow or start a roast |
 | `Enter` (at the Bench station) | Weigh, bag, done: one step per press (a second press skips the scale's count-up) |
-| `Enter` | Start the roast, skip to the next phase (during the Roast phase this is the drop), or start a new roast after Done |
+| `Enter` (or the big Skip button) | Start the roast, skip a wait (preheat, charge, drop, cooling), or start a new roast after Done. It never drops the roast |
+| `D` (or the Drop button) | Drop the roast. Nothing in any other phase |
 | `Up` `Down` | Gas up / down by 5% |
 | `Right` `Left` | Airflow up / down by 5% |
 | `Left` `Right`, `Enter` or click | At the Cupping station in the game: choose a cup, then reveal the score (the arrows leave gas and airflow alone there) |
@@ -71,7 +72,7 @@ The control bar along the bottom has a button for every key below, and the strip
 | `F3` | Show or hide the FPS counter |
 | `H` | Help |
 
-The roast runs on a heat model: bean temperature, first crack and colour come from your gas and airflow. By default the game runs at 3x; with Auto roast on (the default until you touch the gas or airflow) the machine follows a built-in recipe and drops at 9:00, which at 12x takes about 77 seconds for a full cycle. Steer yourself and the roast runs until you drop it (`Enter`, or open the discharge gate); a safety limit drops it at 235 °C or 20 minutes.
+The roast runs on a heat model: bean temperature, first crack and colour come from your gas and airflow. By default the game runs at 3x (buttons above the roast graph: Pause, 1x, 3x, 6x, 12x). While you play only the roast takes that time: preheat and charge together, and drop and cooling with the move to the Bench, take under eight seconds each whatever the speed (settings row "Quick waits"), and a fast roast you steer is slowed to 3x just before first crack (row "Slow at 1st crack"). With Auto roast on (the default until you touch the gas or airflow) the machine follows a built-in recipe and drops at 9:00, which at 12x takes about 77 seconds for a full cycle. Steer yourself and the roast runs until you drop it (`D`, or open the discharge gate); a safety limit drops it at 235 °C or 20 minutes.
 
 ## Configuration
 
