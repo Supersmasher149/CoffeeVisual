@@ -7,6 +7,11 @@
 //! `COFFEEVISUAL_ROOM_SHOTS=<dir>` (with `COFFEEVISUAL_HEADLESS=1`) plays the Room station
 //! instead: the day summary with no, one and many batches, every object hovered, End day
 //! refused, asked and done.
+//!
+//! `COFFEEVISUAL_WAIT_SHOTS=<dir>` (with `COFFEEVISUAL_HEADLESS=1`) plays the waits: one
+//! batch at 3x with quick waits off and one with them on, printing a `WAIT_TIME` line of
+//! wall-clock seconds per phase, pictures of the second one's drop and cooling every half
+//! second, then a batch with the Skip button and speed controls shot in every phase.
 
 use super::bench::{BenchDesk, BenchStep, STACK_MAX};
 use super::buy::BuyInput;
@@ -40,8 +45,14 @@ enum Step {
     Machine(RoasterCommand),
     Speed(f32),
     Auto(bool),
+    /// The setting "Quick waits".
+    Quick(bool),
     /// Let this many seconds go by.
     Rest(f32),
+    /// Hold the clock, or let it go.
+    Pause(bool),
+    /// This many pictures, half a second apart, while the game goes on.
+    Film(&'static str, u32),
     /// What Enter or a click on the scale does at the Bench.
     Confirm,
     /// Wait until the Bench waits for this step and its bags have all appeared.
@@ -155,10 +166,11 @@ fn script() -> Vec<Step> {
     ]
 }
 
-/// One batch round the loop with Auto roast, from a loaded machine to the result.
-fn batch(steps: &mut Vec<Step>) {
+/// One batch round the loop with Auto roast, from a loaded machine (`Next` starts it) or
+/// from mid-roast (`Drop`) to the result.
+fn batch(steps: &mut Vec<Step>, begin: CycleAction) {
     steps.extend([
-        Step::Cycle(CycleAction::Next),
+        Step::Cycle(begin),
         Step::Until(|g, _| g.stage() == Stage::Bench),
         Step::Game(GameCommand::Weighed),
         Step::Game(GameCommand::Bagged),
@@ -249,7 +261,13 @@ fn room_script() -> Vec<Step> {
             ]),
             _ => {}
         }
-        batch(&mut s);
+        batch(
+            &mut s,
+            match n {
+                3 | 8 | 12 => CycleAction::Drop,
+                _ => CycleAction::Next,
+            },
+        );
         s.push(Step::Auto(true));
         if n == 12 {
             s.extend([Station(At::Room), Shot("room_result_many")]);
@@ -282,6 +300,76 @@ fn room_script() -> Vec<Step> {
     s
 }
 
+/// The waits: timed as they were, timed as they are, then shot.
+fn wait_script() -> Vec<Step> {
+    use self::Station as At;
+    use Step::{Cycle, Film, Game, Machine, Pause, Quick, Rest, Shot, Speed, Station, Until};
+    let loaded = [
+        Game(GameCommand::ChooseLot(COLOMBIA)),
+        Until(|_, c| c.phase == RoastPhase::Idle),
+    ];
+    let mut s = vec![Game(GameCommand::Play), Station(At::Roast)];
+    // Timed: dropped a few seconds into the roast, which is not a wait.
+    for quick in [false, true] {
+        s.push(Quick(quick));
+        s.extend(loaded);
+        s.extend([
+            Cycle(CycleAction::Next),
+            Until(|_, c| c.phase == RoastPhase::Roast && c.elapsed > 6.0),
+            Cycle(CycleAction::Drop),
+        ]);
+        if quick {
+            s.push(Film("film", 15));
+        }
+        s.extend([
+            Until(|g, _| g.stage() == Stage::Bench),
+            Rest(2.0),
+            Game(GameCommand::Weighed),
+            Game(GameCommand::Bagged),
+            Rest(2.0),
+            Step::Cup(CupAction::Confirm),
+            Step::Cup(CupAction::Reveal),
+            Until(|g, _| g.stage() == Stage::Result),
+            Game(GameCommand::ChangeLot),
+        ]);
+    }
+    s.extend(loaded);
+    s.extend([
+        Shot("wait_0_loaded"),
+        Cycle(CycleAction::Next),
+        Until(|_, c| c.phase == RoastPhase::Preheat && c.elapsed > 5.0),
+        Shot("wait_1_preheat"),
+        Until(|_, c| c.phase == RoastPhase::Charge && c.elapsed > 15.0),
+        Shot("wait_2_charge"),
+        Until(|_, c| c.phase == RoastPhase::Roast),
+        Shot("wait_3_roast_just_begun"),
+        Machine(RoasterCommand::SetGas(62.0)),
+        Rest(1.5),
+        Shot("wait_4_roast_3x"),
+        Pause(true),
+        Shot("wait_5_roast_paused"),
+        Speed(12.0),
+        Until(|_, c| c.heat.elapsed() > 120.0),
+        Shot("wait_6_roast_12x"),
+        Until(|_, c| c.heat.turning_point().is_some() && c.heat.bt() > 192.0),
+        Shot("wait_7_slowed_for_first_crack"),
+        Speed(12.0),
+        Until(|_, c| c.heat.first_crack_time().is_some() && c.heat.elapsed() > 520.0),
+        Cycle(CycleAction::Drop),
+        Until(|_, c| c.phase == RoastPhase::Drop && c.elapsed > 20.0),
+        Shot("wait_8_drop"),
+        Until(|_, c| c.phase == RoastPhase::Cool && c.elapsed > 20.0),
+        Shot("wait_9_cool"),
+        Until(|g, _| g.stage() == Stage::Bench),
+        Shot("wait_10_bench"),
+        Game(GameCommand::Quit),
+        Cycle(CycleAction::Next),
+        Until(|_, c| c.phase == RoastPhase::Preheat && c.elapsed > 5.0),
+        Shot("wait_11_demo_preheat"),
+    ]);
+    s
+}
+
 /// Frames to wait after the screen is calm before a step runs.
 const SETTLE: u32 = 20;
 /// Frames before the first step, and after a screenshot so it reaches the disk.
@@ -301,6 +389,10 @@ struct Tour {
     waited: u32,
     lingered: bool,
     rested: f32,
+    filmed: u32,
+    /// The phase last seen and when it began (the waits tour times them).
+    phase: Option<(RoastPhase, std::time::Instant)>,
+    timed: bool,
 }
 
 #[derive(SystemParam)]
@@ -317,14 +409,21 @@ struct Out<'w> {
     exit: MessageWriter<'w, AppExit>,
 }
 
+const WAITS: &str = "COFFEEVISUAL_WAIT_SHOTS";
+
 pub(super) fn add(app: &mut App) {
     let asked = |name| std::env::var(name).ok().filter(|d: &String| !d.is_empty());
-    let (dir, steps) = match asked("COFFEEVISUAL_GAME_TOUR") {
-        Some(dir) => (dir, script()),
-        None => match asked("COFFEEVISUAL_ROOM_SHOTS") {
-            Some(dir) => (dir, room_script()),
-            None => return,
-        },
+    type Script = fn() -> Vec<Step>;
+    let scripts: [(_, Script); 3] = [
+        ("COFFEEVISUAL_GAME_TOUR", script),
+        ("COFFEEVISUAL_ROOM_SHOTS", room_script),
+        (WAITS, wait_script),
+    ];
+    let Some((name, dir, steps)) = scripts
+        .into_iter()
+        .find_map(|(name, steps)| Some((name, asked(name)?, steps())))
+    else {
+        return;
     };
     if let Err(e) = std::fs::create_dir_all(&dir) {
         eprintln!("the tour cannot create {dir}: {e}");
@@ -337,6 +436,9 @@ pub(super) fn add(app: &mut App) {
         waited: 0,
         lingered: false,
         rested: 0.0,
+        filmed: 0,
+        phase: None,
+        timed: name == WAITS,
     })
     .add_systems(Update, run);
 }
@@ -359,6 +461,18 @@ fn run(
 ) {
     if settling.0 {
         return;
+    }
+    if tour.timed && tour.phase.is_none_or(|(p, _)| p != cycle.phase) {
+        if let Some((p, since)) = tour.phase {
+            println!(
+                "WAIT_TIME quick={} speed={} phase={} secs={:.2}",
+                settings.quick_waits,
+                settings.speed,
+                p.name(),
+                since.elapsed().as_secs_f32()
+            );
+        }
+        tour.phase = Some((cycle.phase, std::time::Instant::now()));
     }
     if tour.wait > 0 {
         // The countdown only runs while the camera is still.
@@ -404,6 +518,28 @@ fn run(
             }
             tour.rested = 0.0;
         }
+        Step::Film(name, count) => {
+            tour.rested += time.delta_secs();
+            if tour.filmed > 0 && tour.rested < 0.5 {
+                return;
+            }
+            tour.rested = 0.0;
+            let path = format!("{}/{name}_{:02}.png", tour.dir, tour.filmed);
+            println!(
+                "WAIT_FILM {:02} phase={} elapsed={:.0}",
+                tour.filmed,
+                cycle.phase.name(),
+                cycle.elapsed
+            );
+            capture(&mut commands, target.as_deref(), path);
+            tour.filmed += 1;
+            if tour.filmed < count {
+                return;
+            }
+            tour.filmed = 0;
+        }
+        Step::Quick(on) => drop(out.settings.write(SettingsRequest::QuickWaits(on))),
+        Step::Pause(on) => drop(out.settings.write(SettingsRequest::Pause(on))),
         Step::Auto(on) => drop(out.settings.write(SettingsRequest::Auto(on))),
         Step::Speed(v) => drop(out.settings.write(SettingsRequest::Speed(v))),
         Step::Confirm => {

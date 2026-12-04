@@ -52,7 +52,8 @@ pub const HELP: [(&str, &[(&str, &str)]); 8] = [
     (
         "Roast",
         &[
-            ("Enter", "start / next phase / drop / new roast"),
+            ("Enter", "start / skip a wait / new roast"),
+            ("D", "drop the roast"),
             ("Up Down", "gas up / down (5%)"),
             ("Right Left", "airflow up / down (5%)"),
             ("Knobs", "drag or scroll: gas / airflow"),

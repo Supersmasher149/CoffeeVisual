@@ -407,6 +407,8 @@ mod tests {
         agitator_speed: f32,
         /// Demo speed: simulated seconds per real second.
         scale: f32,
+        /// The game's quick waits.
+        quick: bool,
     }
 
     impl Rig {
@@ -417,6 +419,7 @@ mod tests {
         fn at_speed(n: usize, scale: f32) -> Self {
             Self {
                 scale,
+                quick: false,
                 d: driver(n),
                 cycle: RoastCycle::default(),
                 gate: 0.0,
@@ -427,7 +430,9 @@ mod tests {
 
         /// One fixed step; the cycle clock advances with it.
         fn step(&mut self) {
-            self.cycle.step(DT * self.scale);
+            let (scale, quick) = (self.scale, self.quick);
+            self.cycle
+                .step_paced(DT, |p| crate::roaster::pace::pace(p, scale, quick));
             let want = desired_controls(self.cycle.phase, self.cycle.elapsed);
             self.gate += (if want.hopper_gate_open { 1.0 } else { 0.0 } - self.gate) * 0.12;
             let target = if want.agitator_running { 0.9 } else { 0.0 };
@@ -877,6 +882,48 @@ mod tests {
             rig.run_secs(6.0, |_| {});
             let shown = (0..n).filter(|&i| rig.d.current(i).is_some()).count();
             assert_eq!(shown, n, "{speed}x: every bean ends in the pan");
+        }
+    }
+
+    /// The game's quick waits: the cycle's clock is faster, the beans are not. They all
+    /// leave the hopper and, up to 3,000, all land before cooling, and stay put.
+    #[test]
+    fn the_games_quick_waits_keep_every_bean_where_it_belongs() {
+        for n in crate::roaster::BEAN_STEPS {
+            let mut rig = Rig::at_speed(n, 3.0);
+            rig.quick = true;
+            rig.cycle.press_enter();
+            let mut worst = 0;
+            let mut audit = |r: &Rig| {
+                let rep = r.d.report();
+                worst = worst.max(rep.below_floor + rep.outside_wall + rep.in_box + rep.nonfinite);
+            };
+            rig.until_phase(RoastPhase::Charge, &mut audit);
+            rig.until_phase(RoastPhase::Roast, &mut audit);
+            // As many as at the demo's slowest speed, where the gate is open 21 s (a few
+            // jam on the cone and stay there however long it is open).
+            let mut slow = Rig::at_speed(n, 3.0);
+            slow.cycle.press_enter();
+            slow.until_phase(RoastPhase::Roast, |_| {});
+            let (quick, demo) = (rig.d.hopper().exited, slow.d.hopper().exited);
+            println!("DRAIN n={n} quick={quick} demo={demo}");
+            assert!(quick + n / 500 >= demo, "{n}: {quick}, {demo} in the demo");
+            rig.run_secs(1.0, |_| {});
+            rig.cycle.press_drop();
+            rig.until_phase(RoastPhase::Cool, &mut audit);
+            let landed = rig.d.report().active;
+            assert!(landed == n || n > 3_000, "{n}: {landed} in the pan at Cool");
+            rig.until_phase(RoastPhase::Done, &mut audit);
+            let cooled = rig.d.report().active;
+            assert!(
+                cooled == n || n > 3_000,
+                "{n}: {cooled} in the pan when cooled"
+            );
+            // The fly-over to the Bench.
+            rig.run_secs(crate::roaster::station::FLIGHT_SECS, &mut audit);
+            assert_eq!(rig.d.report().active, n, "{n}: every bean is in the pan");
+            rig.run_secs(2.0, &mut audit);
+            assert_eq!(worst, 0, "{n}: stability counts");
         }
     }
 

@@ -9,8 +9,8 @@ use super::UiSlots;
 use super::style::*;
 use crate::game::{GameState, Stage};
 use crate::roaster::{
-    CameraMode, CameraRig, RoastCycle, RoastEnd, RoastPhase, RoasterControls, Settings, Station,
-    format_clock, speed_label,
+    CameraMode, CameraRig, CrackSlow, RoastCycle, RoastEnd, RoastPhase, RoasterControls, Settings,
+    Station, format_clock, speed_label,
 };
 use bevy::prelude::*;
 
@@ -51,26 +51,41 @@ pub fn segment_fill(seg: RoastPhase, phase: RoastPhase, elapsed: f32) -> f32 {
     }
 }
 
-/// The small line under the strip: how the roast ends, what drives the heat, pause and
-/// speed. After a roast it says how that roast ended.
-pub fn status_line(
-    phase: RoastPhase,
-    auto: bool,
-    paused: bool,
-    speed: f32,
-    end: Option<RoastEnd>,
-) -> String {
-    let speed = speed_label(speed);
-    if paused {
+/// What the line under the strip is about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Status {
+    pub phase: RoastPhase,
+    pub auto: bool,
+    pub paused: bool,
+    pub speed: f32,
+    /// The speed is down for first crack.
+    pub slowed: bool,
+    /// Simulated seconds an auto roast still takes.
+    pub left: f32,
+    pub end: Option<RoastEnd>,
+}
+
+/// The small line under the strip: how the roast ends (and when, if Auto drops it), what
+/// drives the heat, pause and speed. After a roast it says how that roast ended.
+pub fn status_line(s: Status) -> String {
+    let auto = s.auto;
+    let speed = speed_label(s.speed);
+    if s.paused {
         return format!("PAUSED · {speed}");
     }
-    match phase {
-        RoastPhase::Drop | RoastPhase::Cool | RoastPhase::Done => match end {
+    match s.phase {
+        RoastPhase::Drop | RoastPhase::Cool | RoastPhase::Done => match s.end {
             Some(e) => e.message().to_owned(),
             None => speed,
         },
-        RoastPhase::Roast if auto => format!("AUTO ROAST · {speed}"),
-        RoastPhase::Roast => format!("YOU STEER · Enter drops · {speed}"),
+        RoastPhase::Roast if auto => {
+            let left = (s.left.max(0.0) / s.speed).ceil();
+            format!("AUTO ROAST · drops in {left:.0} s · {speed}")
+        }
+        RoastPhase::Roast if s.slowed => {
+            format!("YOU STEER · D drops · slowed to {speed} for first crack")
+        }
+        RoastPhase::Roast => format!("YOU STEER · D drops · {speed}"),
         _ if auto => format!("AUTO · {speed}"),
         _ => format!("MANUAL · {speed}"),
     }
@@ -168,6 +183,7 @@ struct Shown {
     auto: bool,
     paused: bool,
     speed: u16,
+    slowed: bool,
     end: Option<RoastEnd>,
 }
 
@@ -372,7 +388,7 @@ fn update_strip(
     time: Res<Time<Real>>,
     mut crack: ResMut<CrackState>,
     controls: Res<RoasterControls>,
-    settings: Res<Settings>,
+    (settings, slow): (Res<Settings>, Res<CrackSlow>),
     mut heat_text: Query<
         &mut Text,
         (
@@ -423,6 +439,7 @@ fn update_strip(
         auto: cycle.auto,
         paused: settings.paused,
         speed: settings.speed as u16,
+        slowed: slow.slowed(),
         end: cycle.end,
     };
     if *last == Some(shown) {
@@ -480,13 +497,15 @@ fn update_strip(
         t.0 = format!("GAS {:>3}%   AIR {:>3}%", shown.gas, shown.air);
     }
     for mut t in &mut status_text {
-        t.0 = status_line(
-            cycle.phase,
-            cycle.auto,
-            settings.paused,
-            settings.speed,
-            cycle.end,
-        );
+        t.0 = status_line(Status {
+            phase: cycle.phase,
+            auto: cycle.auto,
+            paused: settings.paused,
+            speed: settings.speed,
+            slowed: slow.slowed(),
+            left: cycle.phase.duration().unwrap_or(0.0) - cycle.elapsed,
+            end: cycle.end,
+        });
     }
     for mut t in &mut timer {
         t.0 = format_clock(cycle.roast_clock());
@@ -567,9 +586,26 @@ mod tests {
 
     #[test]
     fn status_line_says_who_steers_and_how_the_roast_ended() {
-        let l = |p, auto, paused, end| status_line(p, auto, paused, 3.0, end);
-        assert_eq!(l(Roast, true, false, None), "AUTO ROAST · 3x");
-        assert!(l(Roast, false, false, None).starts_with("YOU STEER"));
+        let status = |phase, auto, paused, end| Status {
+            phase,
+            auto,
+            paused,
+            speed: 3.0,
+            slowed: false,
+            left: 90.0,
+            end,
+        };
+        let l = |p, auto, paused, end| status_line(status(p, auto, paused, end));
+        assert_eq!(
+            l(Roast, true, false, None),
+            "AUTO ROAST · drops in 30 s · 3x"
+        );
+        assert_eq!(l(Roast, false, false, None), "YOU STEER · D drops · 3x");
+        let slowed = Status {
+            slowed: true,
+            ..status(Roast, false, false, None)
+        };
+        assert!(status_line(slowed).ends_with("slowed to 3x for first crack"));
         assert_eq!(l(Roast, true, true, None), "PAUSED · 3x");
         assert_eq!(l(Idle, true, false, None), "AUTO · 3x");
         assert_eq!(l(Preheat, false, false, None), "MANUAL · 3x");

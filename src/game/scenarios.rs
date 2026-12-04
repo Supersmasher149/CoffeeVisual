@@ -135,9 +135,7 @@ mod drive {
             while cycle.phase == RoastPhase::Roast && !self.ripe(&cycle) {
                 cycle.step(0.25);
             }
-            if cycle.phase == RoastPhase::Roast {
-                cycle.press_enter();
-            }
+            cycle.press_drop();
             game.observe(&cycle);
             cycle.step(400.0);
             game.observe(&cycle);

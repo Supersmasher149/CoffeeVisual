@@ -37,7 +37,7 @@ pub const SAFETY_SECS: f32 = 1_200.0;
 pub enum RoastEnd {
     /// The auto recipe reached its drop time.
     Recipe,
-    /// The player dropped (Next, or the discharge gate opened).
+    /// The player dropped (Drop, or the discharge gate opened).
     Player,
     /// Safety: the beans reached [`SAFETY_BT`].
     TooHot,
@@ -165,14 +165,18 @@ impl RoastCycle {
         self.end = Some(why);
     }
 
-    /// Enter key: start from Idle, skip ahead mid-cycle (in Roast that is the drop),
-    /// reset from Done.
+    /// Enter key and the Skip button: start from Idle, skip to the next phase, reset
+    /// from Done. Never the drop: in Roast it does nothing, so a press too many while
+    /// skipping cannot end the roast (see [`Self::press_drop`]).
     pub fn press_enter(&mut self) {
-        if self.phase == RoastPhase::Roast {
-            self.end_roast(RoastEnd::Player);
-        } else {
+        if self.phase != RoastPhase::Roast {
             self.enter(self.phase.next());
         }
+    }
+
+    /// The drop: ends the roast, and does nothing in any other phase.
+    pub fn press_drop(&mut self) {
+        self.end_roast(RoastEnd::Player);
     }
 
     /// Back to Idle with nothing of the last roast: no curve, no end, no drop readings.
@@ -204,22 +208,39 @@ impl RoastCycle {
     pub fn step(&mut self, dt: f32) {
         let mut left = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         while left > 0.0 {
-            let before = self.phase;
-            let room = self.limit().map(|d| (d - self.elapsed).max(0.0));
-            let part = room.map_or(left, |r| left.min(r));
-            let unused = self.advance(part);
-            left -= part - unused;
-            if self.phase != before {
-                continue; // a safety limit dropped the roast part-way
+            left = self.step_in_phase(left);
+        }
+    }
+
+    /// As [`Self::step`], for `real` seconds at a pace that depends on the phase: time
+    /// left over when a phase ends runs at the next one's pace.
+    pub fn step_paced(&mut self, real: f32, pace: impl Fn(RoastPhase) -> f32) {
+        let mut left = if real.is_finite() { real.max(0.0) } else { 0.0 };
+        while left > 0.0 {
+            let pace = pace(self.phase);
+            if pace <= 0.0 || !pace.is_finite() {
+                return;
             }
-            if self.limit().is_some_and(|d| self.elapsed >= d) {
-                if self.phase == RoastPhase::Roast {
-                    self.end_roast(RoastEnd::Recipe);
-                } else {
-                    self.enter(self.phase.next());
-                }
+            left = self.step_in_phase(left * pace) / pace;
+        }
+    }
+
+    /// Advances by up to `left` simulated seconds, to the end of the current phase at
+    /// most; returns what is left after it.
+    fn step_in_phase(&mut self, left: f32) -> f32 {
+        let before = self.phase;
+        let room = self.limit().map(|d| (d - self.elapsed).max(0.0));
+        let part = room.map_or(left, |r| left.min(r));
+        let unused = self.advance(part);
+        if self.phase == before && self.limit().is_some_and(|d| self.elapsed >= d) {
+            if self.phase == RoastPhase::Roast {
+                self.end_roast(RoastEnd::Recipe);
+            } else {
+                self.enter(self.phase.next());
             }
         }
+        // (A safety limit may have dropped the roast part-way.)
+        left - (part - unused)
     }
 
     /// Advances `part` seconds inside the current phase; returns the time left over if a
@@ -665,7 +686,7 @@ mod tests {
                 t += 0.2;
             }
             let (bt, secs) = (c.heat.bt(), c.heat.elapsed());
-            c.press_enter();
+            c.press_drop();
             assert_eq!(c.phase, RoastPhase::Drop);
             assert_eq!(c.end, Some(RoastEnd::Player));
             assert_eq!(c.temperature(), bt, "the drop temperature is the probe's");
@@ -815,7 +836,7 @@ mod tests {
         let cmds = c.sync(&ctl);
         assert_eq!(cmds, [ToggleHopperGate]);
         cmds.iter().for_each(|k| ctl.apply(*k));
-        c.press_enter(); // drop
+        c.press_drop();
         let cmds = c.sync(&ctl);
         assert!(cmds.contains(&ToggleDischarge));
         cmds.iter().for_each(|k| ctl.apply(*k));
@@ -932,7 +953,7 @@ mod tests {
             s.gas = if t < 200.0 { 75.0 } else { 55.0 };
             s.air = if t < 330.0 { 50.0 } else { 80.0 };
             if t >= 480.0 {
-                s.press_enter();
+                s.press_drop();
                 break;
             }
             s.step(0.2);

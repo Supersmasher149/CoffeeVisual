@@ -277,7 +277,7 @@ fn the_finished_roast_is_kept_until_the_next_charge() {
     c = auto_cycle(COLOMBIA, 100.0);
     t.follow(&c);
     assert_eq!(t.status, Status::Live);
-    c.press_enter(); // drop
+    c.press_drop();
     for _ in 0..6 {
         t.follow(&c);
         assert_eq!(t.status, Status::Dropped, "{:?}", c.phase);
@@ -297,7 +297,7 @@ fn the_graph_keeps_the_roasted_lot() {
     let mut t = Tracker::default();
     let mut c = auto_cycle(BRAZIL, 100.0);
     t.follow(&c);
-    c.press_enter();
+    c.press_drop();
     c.lot = COLOMBIA; // the next lot is chosen while the beans cool
     t.follow(&c);
     assert_eq!(t.lot, Some(BRAZIL));

@@ -6,8 +6,10 @@
 //! - top centre: the progress strip ([`UiSlots::top_centre`])
 //! - under the progress strip: the station tabs (`stations.rs`)
 //! - top right: the gear Settings button and its pop-up (`S`, `settings.rs`)
-//! - right, under the progress strip: the roast HUD (`M`, `hud/`)
-//! - bottom centre: the control bar ([`UiSlots::bottom_centre`])
+//! - right, under the progress strip: the speed controls (`speed.rs`) and, under them, the
+//!   roast HUD (`M`, `hud/`)
+//! - bottom centre: the control bar ([`UiSlots::bottom_centre`]), and above it, during a
+//!   phase that can only be watched, the wait panel with Skip (`waiting.rs`)
 //! - bottom right: the FPS counter (`F3`)
 //! - the game's Play button, Roast stage panel and closed-station hint
 //!   (`game_panel.rs`); the Bench stage's panel in the same place (`bench.rs`)
@@ -60,8 +62,14 @@ mod room;
 #[cfg(test)]
 pub use room::{DayPanel, END_DAY_KEY, RoomButton, RoomHover, RoomPointer, RoomSign, RoomTrack};
 mod settings;
+mod speed;
 mod stations;
 pub mod style;
+mod waiting;
+#[cfg(test)]
+pub use speed::SpeedButton;
+#[cfg(test)]
+pub use waiting::SkipButton;
 
 use crate::fps::FpsPlugin;
 use bevy::input::mouse::MouseButton;
@@ -117,6 +125,7 @@ impl Plugin for UiPlugin {
                 result::ResultPlugin,
                 room::RoomPlugin,
             ))
+            .add_plugins((speed::SpeedPlugin, waiting::WaitingPlugin))
             .add_systems(Startup, spawn_root)
             .add_systems(PreUpdate, track_pointer.after(PickingSystems::Hover))
             .add_systems(Update, style::style_buttons);

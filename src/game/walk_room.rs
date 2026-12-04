@@ -166,6 +166,8 @@ fn the_whole_loop_through_the_room() {
     send(&mut app, RoomInput::EndDay);
     assert_eq!(camera(&app), at(Room));
 
+    // The cooling is long enough to look around in.
+    send(&mut app, SettingsRequest::QuickWaits(false));
     press(&mut app, GameCommand::Play);
     landed(&mut app);
     there_and_back(&mut app);
@@ -194,7 +196,7 @@ fn the_whole_loop_through_the_room() {
     there_and_back(&mut app);
     try_every_place(&mut app);
     // Dropped: the beans cool, and Roast is still where the player stands.
-    send(&mut app, CycleAction::Next);
+    send(&mut app, CycleAction::Drop);
     assert_eq!(game(&app).step(), RoastStep::Cooling);
     send(&mut app, StationRequest(at(Roast)));
     landed(&mut app);

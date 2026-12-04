@@ -18,8 +18,8 @@ pub use controls::{DIAL_KEYS, DialKeys, RoasterCommand, RoasterControls};
 pub(crate) use cycle::Bean;
 #[allow(unused_imports)] // for the later game state and HUD
 pub use cycle::{
-    CurrentLot, CycleAction, CycleDrive, CycleGate, PAUSE_KEY, RoastCycle, RoastEnd, SPEED_KEYS,
-    format_clock,
+    CrackSlow, CurrentLot, CycleAction, CycleDrive, CycleGate, DROP_KEY, PAUSE_KEY, QuickWaits,
+    RoastCycle, RoastEnd, SPEED_KEYS, format_clock, pace,
 };
 pub use demo::{CameraView, headless};
 pub(crate) use demo::{HeadlessTarget, capture};

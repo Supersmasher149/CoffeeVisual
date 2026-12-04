@@ -19,8 +19,10 @@ use bevy::prelude::*;
 /// What a bar button does.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub enum BarAction {
-    /// Enter: Start / Next phase / New roast.
+    /// Enter: Start / Skip / New roast. Never the drop.
     Next,
+    /// `D`: drop the roast.
+    Drop,
     /// Esc.
     Abort,
     Hopper,
@@ -70,6 +72,7 @@ impl BarAction {
         use RoasterCommand::*;
         match self {
             Self::Next => Dispatch::Cycle(CycleAction::Next),
+            Self::Drop => Dispatch::Cycle(CycleAction::Drop),
             Self::Abort => Dispatch::Cycle(CycleAction::Abort),
             Self::Hopper => Dispatch::Roaster(ToggleHopperGate),
             Self::Discharge => Dispatch::Roaster(ToggleDischarge),
@@ -92,6 +95,7 @@ impl BarAction {
     pub fn key(self) -> &'static str {
         match self {
             Self::Next => "Enter",
+            Self::Drop => "D",
             Self::Abort => "Esc",
             Self::Hopper => "Z",
             Self::Discharge => "X",
@@ -119,6 +123,7 @@ impl BarAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::Next => "Start",
+            Self::Drop => "Drop",
             Self::Abort => "Abort",
             Self::Hopper => "Hopper",
             Self::Discharge => "Discharge",
@@ -161,18 +166,20 @@ impl BarAction {
         }
     }
 
-    /// Greyed out when it makes no sense in `phase`. Only Abort has a clear rule:
-    /// there is nothing to abort while idle. The machine toggles stay usable in
+    /// Greyed out when it makes no sense in `phase`: there is nothing to abort while
+    /// idle, the roast is the one phase that is dropped and not skipped. The machine toggles stay usable in
     /// every phase because the cycle only touches a part when its wanted state
     /// changes, so a manual toggle is never fought.
     ///
     /// While `settling` (a fresh bean pile is still settling) the cycle ignores
     /// input, so Start/Next and Abort are greyed out too.
     pub fn enabled(self, phase: RoastPhase, settling: bool) -> bool {
-        if settling && matches!(self, Self::Next | Self::Abort) {
-            return false;
+        match self {
+            Self::Next => !settling && phase != RoastPhase::Roast,
+            Self::Abort => !settling && phase != RoastPhase::Idle,
+            Self::Drop => phase == RoastPhase::Roast,
+            _ => true,
         }
-        !matches!((self, phase), (Self::Abort, RoastPhase::Idle))
     }
 }
 
@@ -181,8 +188,7 @@ pub fn next_label(phase: RoastPhase) -> &'static str {
     match phase {
         RoastPhase::Idle => "Start",
         RoastPhase::Done => "New roast",
-        RoastPhase::Roast => "Drop",
-        _ => "Next phase",
+        _ => "Skip",
     }
 }
 
@@ -229,7 +235,7 @@ fn spawn_bar(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
     let main = row(&mut commands);
     let put = |commands: &mut Commands, parent: Entity, action: BarAction| {
         let kind = match action {
-            BarAction::Next => ButtonKind::Primary,
+            BarAction::Next | BarAction::Drop => ButtonKind::Primary,
             BarAction::EStop => ButtonKind::Danger,
             _ => ButtonKind::Normal,
         };
@@ -240,6 +246,7 @@ fn spawn_bar(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
         ));
     };
     put(&mut commands, main, BarAction::Next);
+    put(&mut commands, main, BarAction::Drop);
     put(&mut commands, main, BarAction::Abort);
     commands.spawn((separator(), ChildOf(main)));
     for a in BarAction::MACHINE {
@@ -288,7 +295,7 @@ fn spawn_bar(mut commands: Commands, font: Res<UiFont>, slots: Res<UiSlots>) {
     }
 }
 
-/// Lights toggles from the machine state, greys out Abort, relabels Next. Writes
+/// Lights toggles from the machine state, greys out Next, Drop and Abort, relabels Next. Writes
 /// only when something differs, so the styling system sees real changes only.
 #[allow(clippy::too_many_arguments)]
 fn update_states(
@@ -386,6 +393,7 @@ mod tests {
     fn buttons_send_what_the_keys_send() {
         let expect = [
             (BarAction::Next, Dispatch::Cycle(CycleAction::Next)),
+            (BarAction::Drop, Dispatch::Cycle(CycleAction::Drop)),
             (BarAction::Abort, Dispatch::Cycle(CycleAction::Abort)),
             (BarAction::Hopper, Dispatch::Roaster(ToggleHopperGate)),
             (BarAction::Discharge, Dispatch::Roaster(ToggleDischarge)),
@@ -449,19 +457,19 @@ mod tests {
     }
 
     #[test]
-    fn only_abort_is_disabled_and_only_when_idle() {
+    fn the_roast_is_dropped_everything_else_is_skipped() {
         use RoastPhase::*;
         for phase in [Idle, Preheat, Charge, Roast, Drop, Cool, Done] {
-            for a in [
-                BarAction::Next,
-                BarAction::EStop,
-                BarAction::Reset,
-                BarAction::Drum,
-            ] {
+            for a in [BarAction::EStop, BarAction::Reset, BarAction::Drum] {
                 assert!(a.enabled(phase, false));
             }
             assert_eq!(BarAction::Abort.enabled(phase, false), phase != Idle);
+            // Never both: the press that skips cannot be the one that drops.
+            assert_eq!(BarAction::Drop.enabled(phase, false), phase == Roast);
+            assert_eq!(BarAction::Next.enabled(phase, false), phase != Roast);
         }
+        let key = format!("{:?}", crate::roaster::DROP_KEY).replace("Key", "");
+        assert_eq!(BarAction::Drop.key(), key);
     }
 
     #[test]
@@ -479,8 +487,8 @@ mod tests {
     #[test]
     fn next_label_follows_the_phase() {
         assert_eq!(next_label(RoastPhase::Idle), "Start");
-        assert_eq!(next_label(RoastPhase::Roast), "Drop");
-        assert_eq!(next_label(RoastPhase::Cool), "Next phase");
+        assert_eq!(next_label(RoastPhase::Roast), "Skip");
+        assert_eq!(next_label(RoastPhase::Cool), "Skip");
         assert_eq!(next_label(RoastPhase::Done), "New roast");
     }
 }
