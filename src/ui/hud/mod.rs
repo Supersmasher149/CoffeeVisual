@@ -26,7 +26,7 @@ mod tour;
 
 #[cfg(test)]
 pub use model::panel_rect;
-pub use model::{RoastHud, TOP};
+pub use model::{RoastHud, TOP, speed_rect};
 
 use super::UiOverlay;
 use super::style::*;
@@ -329,15 +329,26 @@ fn spawn_hud(mut commands: Commands, font: Res<UiFont>, mut images: ResMut<Asset
         ));
     }
 
-    // Gas and airflow.
+    // Gas and airflow, side by side (the graph needs the height).
+    let dials = line(&mut commands, row(14.0));
     for (dial, readout, name) in [
         (Dial::Gas, Readout::Gas, "GAS"),
         (Dial::Air, Readout::Air, "AIR"),
     ] {
-        let r = line(&mut commands, row(8.0));
+        let r = commands
+            .spawn((
+                Node {
+                    flex_grow: 1.0,
+                    flex_basis: Val::Px(0.0),
+                    ..row(8.0)
+                },
+                Pickable::IGNORE,
+                ChildOf(dials),
+            ))
+            .id();
         commands.spawn((
             Node {
-                width: Val::Px(28.0),
+                width: Val::Px(24.0),
                 ..default()
             },
             Pickable::IGNORE,

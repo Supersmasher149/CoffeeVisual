@@ -43,6 +43,8 @@ pub enum Control {
     SpeedUp,
     Pause,
     Auto,
+    QuickWaits,
+    CrackSlow,
     Scenery,
     ReduceMotion,
     Graph,
@@ -82,6 +84,8 @@ impl Control {
             }
             Self::Pause => Action::Request(Pause(!settings.paused)),
             Self::Auto => Action::Request(Auto(!settings.auto_roast)),
+            Self::QuickWaits => Action::Request(QuickWaits(!settings.quick_waits)),
+            Self::CrackSlow => Action::Request(CrackSlow(!settings.slow_at_crack)),
             Self::Scenery => Action::Scenery(!scenery),
             Self::ReduceMotion => Action::ToggleReduceMotion,
             Self::Graph => Action::ToggleGraph,
@@ -120,7 +124,7 @@ impl View {
             }
             Control::SpeedUp => s.can_change_speed() && can_step(&GAME_SPEEDS, s.speed, Step::Up),
             Control::Pause => s.can_change_speed(),
-            Control::Auto => !s.locked,
+            Control::Auto | Control::QuickWaits | Control::CrackSlow => !s.locked,
             Control::Scenery
             | Control::ReduceMotion
             | Control::Graph
@@ -135,6 +139,8 @@ impl View {
             Control::Physics => self.mode != PhysicsMode::Off,
             Control::Pause => self.settings.paused,
             Control::Auto => self.settings.auto_roast,
+            Control::QuickWaits => self.settings.quick_waits,
+            Control::CrackSlow => self.settings.slow_at_crack,
             Control::Scenery => self.scenery,
             Control::ReduceMotion => self.reduce_motion,
             Control::Graph => self.graph,
@@ -210,6 +216,8 @@ enum Value {
     Speed,
     Paused,
     AutoRoast,
+    QuickWaits,
+    CrackSlow,
     Physics,
     Scenery,
     ReduceMotion,
@@ -431,6 +439,16 @@ fn spawn_settings(
     toggle(&mut commands, r, Control::Pause, Value::Paused, "Off");
     let r = row(&mut commands, "Auto roast", None);
     toggle(&mut commands, r, Control::Auto, Value::AutoRoast, "On");
+    let r = row(&mut commands, "Quick waits", None);
+    toggle(
+        &mut commands,
+        r,
+        Control::QuickWaits,
+        Value::QuickWaits,
+        "On",
+    );
+    let r = row(&mut commands, "Slow at 1st crack", None);
+    toggle(&mut commands, r, Control::CrackSlow, Value::CrackSlow, "On");
     commands.spawn((separator_h(), ChildOf(panel_id)));
     let r = row(&mut commands, "Scenery", None);
     toggle(&mut commands, r, Control::Scenery, Value::Scenery, "On");
@@ -626,6 +644,8 @@ fn refresh(
             Value::Speed => speed_label(view.settings.speed),
             Value::Paused => on_off(view.settings.paused).to_string(),
             Value::AutoRoast => on_off(view.settings.auto_roast).to_string(),
+            Value::QuickWaits => on_off(view.settings.quick_waits).to_string(),
+            Value::CrackSlow => on_off(view.settings.slow_at_crack).to_string(),
             Value::Physics => view.physics_text().to_string(),
             Value::Scenery => on_off(view.scenery).to_string(),
             Value::ReduceMotion => on_off(view.reduce_motion).to_string(),

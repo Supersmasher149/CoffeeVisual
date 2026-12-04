@@ -138,6 +138,31 @@ pub fn button(font: &UiFont, kind: ButtonKind, label: &str, key: &str) -> impl B
     )
 }
 
+/// A big solid accent button, as wide as its column: the one thing to press.
+pub fn big_button(font: &UiFont, label: &str, key: &str) -> impl Bundle {
+    (
+        Button,
+        UiButton(ButtonKind::Primary),
+        ButtonState::default(),
+        Node {
+            padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            row_gap: Val::Px(1.0),
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(RADIUS - 3.0)),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        BorderColor::all(Color::NONE),
+        children![
+            (ButtonLabel, text(font, FONT_TITLE, TEXT, label)),
+            (ButtonHint, text(font, FONT_SMALL, TEXT_DIM, key)),
+        ],
+    )
+}
+
 /// A button laid out as one row: a key chip then a label (the "H Help" hint).
 pub fn chip_button(font: &UiFont, label: &str, key: &str) -> impl Bundle {
     (

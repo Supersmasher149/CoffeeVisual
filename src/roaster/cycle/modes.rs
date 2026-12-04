@@ -312,7 +312,7 @@ fn steer(
                 commands.write(RoasterCommand::SetAir(v));
             }
             SteerEvent::Drop if cycle.phase == RoastPhase::Roast => {
-                actions.write(super::CycleAction::Next);
+                actions.write(super::CycleAction::Drop);
             }
             SteerEvent::Drop => {}
         }

@@ -11,7 +11,7 @@ use super::bench::BenchDesk;
 use super::day::DayLog;
 use super::state::{Effect, GameCommand, GameState};
 use crate::roaster::{
-    CameraMode, CameraRig, CurrentLot, CycleAction, CycleDrive, CycleGate, RoastCycle,
+    CameraMode, CameraRig, CurrentLot, CycleAction, CycleDrive, CycleGate, QuickWaits, RoastCycle,
     RoasterCommand, Station, StationAccess, StationRequest,
 };
 use bevy::ecs::system::SystemParam;
@@ -42,6 +42,7 @@ impl Plugin for GamePlugin {
 struct World<'w> {
     lot: ResMut<'w, CurrentLot>,
     gate: ResMut<'w, CycleGate>,
+    quick: ResMut<'w, QuickWaits>,
     access: ResMut<'w, StationAccess>,
     day: ResMut<'w, DayLog>,
     cycle_out: MessageWriter<'w, CycleAction>,
@@ -65,6 +66,7 @@ impl World<'_> {
             start: game.may_start(),
             reset: game.may_reset(),
         });
+        self.quick.set_if_neq(QuickWaits(game.playing()));
         self.access.set_if_neq(access(game));
         if let Some(mode) = effect.go {
             self.camera_out.write(StationRequest(mode));

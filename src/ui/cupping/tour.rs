@@ -161,7 +161,7 @@ fn run(
         Step::Drop(i) => {
             let scenario = &scenarios()[i];
             if cycle.phase == RoastPhase::Roast && scenario.ripe(&cycle) {
-                out.cycle.write(CycleAction::Next);
+                out.cycle.write(CycleAction::Drop);
                 true
             } else {
                 // The recipe's own drop got there first.

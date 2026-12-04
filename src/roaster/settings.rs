@@ -90,10 +90,13 @@ pub fn real_secs(sim_secs: f32, speed: f32) -> f32 {
     sim_secs / speed.max(f32::EPSILON)
 }
 
-/// Simulated seconds that pass in `real_dt` real seconds at `speed`. A single frame
-/// counts for at most 0.1 s, so a hitch cannot skip through a phase.
+/// The most real time one frame counts for, so a hitch cannot skip through a phase.
+pub const MAX_FRAME: f32 = 0.1;
+
+/// Simulated seconds that pass in `real_dt` real seconds (a frame, so at most
+/// [`MAX_FRAME`]) at `speed`.
 pub fn sim_dt(real_dt: f32, speed: f32) -> f32 {
-    real_dt.min(0.1) * speed
+    real_dt.min(MAX_FRAME) * speed
 }
 
 /// The settings that are not already a resource of their own.
@@ -109,6 +112,10 @@ pub struct Settings {
     /// drop time. On at the start; touching the gas or airflow switches it off (the
     /// settings row switches it back on).
     pub auto_roast: bool,
+    /// In the game, the phases the player can only watch pass quickly (`cycle/pace.rs`).
+    pub quick_waits: bool,
+    /// In the game, a fast roast the player steers is slowed once near first crack.
+    pub slow_at_crack: bool,
     /// Bench and record runs ignore the pop-up so their numbers stay comparable.
     pub locked: bool,
 }
@@ -120,6 +127,8 @@ impl Settings {
             speed: if locked { LOCKED_SPEED } else { DEFAULT_SPEED },
             paused: false,
             auto_roast: true,
+            quick_waits: !locked,
+            slow_at_crack: !locked,
             locked,
         }
     }
@@ -162,18 +171,23 @@ pub enum SettingsRequest {
     Beans(usize),
     /// Bean physics on (`Custom`) or off.
     Physics(bool),
+    /// Run at this game speed. It also resumes a paused game, as on any player.
     Speed(f32),
     /// Pause or resume (`true` pauses).
     Pause(bool),
     /// Auto roast on or off.
     Auto(bool),
+    /// Quick waits on or off.
+    QuickWaits(bool),
+    /// Slowing for first crack on or off.
+    CrackSlow(bool),
 }
 
 /// What [`apply`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Applied {
     Ignored,
-    /// The speed, pause or auto setting changed; nothing else to do.
+    /// The speed, pause, auto or another plain setting changed; nothing else to do.
     Speed,
     /// The beans or the physics changed: respawn the beans and reset to Idle.
     Rebuild,
@@ -191,10 +205,11 @@ pub fn apply(
 ) -> Applied {
     match req {
         SettingsRequest::Speed(v) => {
-            if !s.can_change_speed() || !is_speed(v) || s.speed == v {
+            if !s.can_change_speed() || !is_speed(v) || (s.speed == v && !s.paused) {
                 return Applied::Ignored;
             }
             s.speed = v;
+            s.paused = false;
             Applied::Speed
         }
         SettingsRequest::Pause(on) => {
@@ -209,6 +224,20 @@ pub fn apply(
                 return Applied::Ignored;
             }
             s.auto_roast = on;
+            Applied::Speed
+        }
+        SettingsRequest::QuickWaits(on) => {
+            if s.locked || s.quick_waits == on {
+                return Applied::Ignored;
+            }
+            s.quick_waits = on;
+            Applied::Speed
+        }
+        SettingsRequest::CrackSlow(on) => {
+            if s.locked || s.slow_at_crack == on {
+                return Applied::Ignored;
+            }
+            s.slow_at_crack = on;
             Applied::Speed
         }
         SettingsRequest::Beans(n) => {

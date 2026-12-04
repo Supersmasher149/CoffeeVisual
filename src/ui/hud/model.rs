@@ -89,14 +89,25 @@ pub const TOP: f32 = 116.0;
 /// Space kept free at the bottom for the control bar.
 pub const BOTTOM: f32 = 155.0;
 
-/// The panel's rectangle in logical pixels for a viewport of `view` logical pixels: a
-/// column on the right, clear of the console, drum and trier in the Roast framing
-/// (those are in the middle and to the left of it).
-pub fn panel_rect(view: Vec2) -> Rect {
+/// Height of the speed controls above the panel, and the gap between them.
+const SPEED_HEIGHT: f32 = 38.0;
+const SPEED_GAP: f32 = 4.0;
+
+/// The speed controls' rectangle: the top of the column the panel is in.
+pub fn speed_rect(view: Vec2) -> Rect {
     let width = (view.x * 0.275).clamp(330.0, 520.0).round();
-    let height = (view.y - TOP - BOTTOM).clamp(420.0, 640.0).round();
     let x = view.x - crate::ui::style::MARGIN - width;
-    Rect::new(x, TOP, x + width, TOP + height)
+    Rect::new(x, TOP, x + width, TOP + SPEED_HEIGHT)
+}
+
+/// The panel's rectangle in logical pixels for a viewport of `view` logical pixels: a
+/// column on the right, under the speed controls, clear of the console, drum and trier in
+/// the Roast framing (those are in the middle and to the left of it).
+pub fn panel_rect(view: Vec2) -> Rect {
+    let speed = speed_rect(view);
+    let top = speed.max.y + SPEED_GAP;
+    let height = (view.y - top - BOTTOM).clamp(376.0, 596.0).round();
+    Rect::new(speed.min.x, top, speed.max.x, top + height)
 }
 
 /// Width of the temperature labels left of the plots.

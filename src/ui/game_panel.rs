@@ -42,11 +42,9 @@ pub fn panel_model(game: &GameState) -> Option<PanelModel> {
         RoastStep::Heating { phase } => match phase {
             RoastPhase::Preheat => "Preheating the drum.".to_owned(),
             RoastPhase::Charge => "Beans are going into the drum.".to_owned(),
-            _ => "Roasting. Steer with the arrow keys; Enter drops.".to_owned(),
+            _ => "Roasting. Steer with the arrow keys; D drops.".to_owned(),
         },
-        RoastStep::Cooling => {
-            "Dropped. The Bench opens when the beans are cool (Enter skips).".to_owned()
-        }
+        RoastStep::Cooling => "Dropped. The Bench opens when the beans are cool.".to_owned(),
     };
     let mut buttons = Vec::new();
     if game.step() == RoastStep::Loaded {
@@ -95,9 +93,12 @@ pub(super) fn dodge_hud<M: Component>(
     }
 }
 
-/// Whether the roast graph or the day summary has the right of the screen.
+/// Whether the roast graph, the speed controls (always at the Roast station) or the day
+/// summary has the right of the screen.
 pub(super) fn right_taken(hud: &RoastHud, rig: &CameraRig, game: &GameState) -> bool {
-    hud.visible(rig.shown(), false) || super::room::has_the_right(game, rig.shown())
+    hud.visible(rig.shown(), false)
+        || rig.shown() == CameraMode::Station(Station::Roast)
+        || super::room::has_the_right(game, rig.shown())
 }
 
 pub(super) fn panel_place(aside: bool) -> Node {

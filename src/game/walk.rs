@@ -743,7 +743,7 @@ fn roast_again_resets_a_steered_machine() {
     send(&mut app, RoasterCommand::GasBy(15.0));
     send(&mut app, RoasterCommand::AirBy(20.0));
     send(&mut app, RoasterCommand::ToggleTrier);
-    send(&mut app, CycleAction::Next); // drop
+    send(&mut app, CycleAction::Drop);
     until(&mut app, "the bench", |a| game(a).stage() == Stage::Bench);
     send(&mut app, GameCommand::Weighed);
     send(&mut app, GameCommand::Bagged);

@@ -194,7 +194,7 @@ fn the_whole_loop_through_the_room() {
     there_and_back(&mut app);
     try_every_place(&mut app);
     // Dropped: the beans cool, and Roast is still where the player stands.
-    send(&mut app, CycleAction::Next);
+    send(&mut app, CycleAction::Drop);
     assert_eq!(game(&app).step(), RoastStep::Cooling);
     send(&mut app, StationRequest(at(Roast)));
     landed(&mut app);

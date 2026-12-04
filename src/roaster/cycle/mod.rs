@@ -6,11 +6,14 @@
 //! material, scripted kinematic paths when physics is off). The readout and
 //! buttons live in `crate::ui`. Temperatures are for looks only.
 //!
-//! `Enter` starts the cycle, skips to the next phase, or resets after `Done`;
-//! `Esc` aborts with an emergency stop. Both are [`CycleAction`] messages.
+//! `Enter` starts the cycle, skips to the next phase, or resets after `Done`, and does
+//! nothing during the roast; `D` drops the roast, and does nothing at any other time;
+//! `Esc` aborts with an emergency stop. All are [`CycleAction`] messages.
 //!
 //! - `phase`: the state machine, the heat model it steps, the bean temperature and the
 //!   colour ramp.
+//! - `pace`: which phases are waits, how quickly they pass in the game, and slowing for
+//!   first crack.
 //! - `script`: the scripted bean paths ([`script::Bean`], poses).
 //! - `beans`: bean spawning, the shared material and the per-frame update.
 //! - `respawn`: applying the settings pop-up's requests.
@@ -20,11 +23,13 @@
 
 mod beans;
 mod modes;
+pub mod pace;
 mod phase;
 mod respawn;
 mod script;
 
 pub(crate) use beans::{BEAN_DEMO_SCALE, animate_beans, spawn_beans};
+pub use pace::{CrackSlow, QuickWaits};
 #[cfg(test)]
 pub use phase::desired_controls;
 pub use phase::{RoastCycle, RoastEnd, format_clock};
@@ -32,7 +37,9 @@ pub(crate) use respawn::{RespawnBeans, apply_settings};
 pub(crate) use script::Bean;
 
 use super::controls::{RoasterCommand, RoasterControls, apply_commands, drive_rotors};
-use super::settings::{BeanSettling, GAME_SPEEDS, Settings, SettingsRequest, Step, step_in};
+use super::settings::{
+    BeanSettling, GAME_SPEEDS, MAX_FRAME, Settings, SettingsRequest, Step, step_in,
+};
 use super::shared::{RoastPhase, bean_count};
 use crate::game::{COLOMBIA, Lot};
 use bevy::prelude::*;
@@ -48,6 +55,8 @@ impl Default for CurrentLot {
     }
 }
 
+/// Drops the roast. A key of its own: Enter starts and skips, and must never drop.
+pub const DROP_KEY: KeyCode = KeyCode::KeyD;
 /// Pause / resume.
 pub const PAUSE_KEY: KeyCode = KeyCode::Period;
 /// Slower and faster game speed.
@@ -58,12 +67,19 @@ const STEER_EPS: f32 = 0.5;
 /// Auto only sends a dial command when it is this far from the target.
 const SEND_EPS: f32 = 0.05;
 
-/// A request to the roast cycle. The keyboard (`Enter`, `Esc`) and the on-screen
+/// A request to the roast cycle. The keyboard (`Enter`, `D`, `Esc`) and the on-screen
 /// buttons both send these; nothing else drives the cycle by hand.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CycleAction {
-    /// Enter: start from Idle, skip to the next phase, or reset after Done.
+    /// Enter: start from Idle, skip to the next phase, or reset after Done. Nothing in
+    /// Roast.
     Next,
+    /// The Skip button: leave this phase for the next one. Nothing in any other phase (so a
+    /// press that lands a moment late skips nothing more), and nothing in one that is not a
+    /// wait (`pace::is_wait`).
+    Skip(RoastPhase),
+    /// D: drop the roast. Nothing in any other phase.
+    Drop,
     /// Esc: back to Idle with an emergency stop.
     Abort,
     /// Back to Idle quietly, from any phase, with the machine at its startup state and
@@ -134,17 +150,21 @@ fn cycle_keys(keys: Res<ButtonInput<KeyCode>>, mut out: MessageWriter<CycleActio
         out.write(CycleAction::Abort);
     } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
         out.write(CycleAction::Next);
+    } else if keys.just_pressed(DROP_KEY) {
+        out.write(CycleAction::Drop);
     }
 }
 
-/// Of two actions in one frame: Abort wins over Reset, Reset over Next (as Esc did
-/// over Enter).
+/// Of two actions in one frame: Abort wins over Reset, Reset over Drop, Drop over Next
+/// (as Esc did over Enter), Next over Skip: a frame never moves two phases on.
 fn strongest(a: Option<CycleAction>, b: CycleAction) -> CycleAction {
     use CycleAction::*;
     match (a, b) {
         (Some(Abort), _) | (_, Abort) => Abort,
         (Some(Reset), _) | (_, Reset) => Reset,
-        _ => Next,
+        (Some(Drop), _) | (_, Drop) => Drop,
+        (Some(Next), _) | (_, Next) => Next,
+        _ => b,
     }
 }
 
@@ -164,6 +184,8 @@ fn drive_cycle(
     settling: Res<BeanSettling>,
     lot: Res<CurrentLot>,
     gate: Res<CycleGate>,
+    quick: Res<QuickWaits>,
+    mut crack: ResMut<CrackSlow>,
     mut actions: MessageReader<CycleAction>,
     controls: Res<RoasterControls>,
     mut cycle: ResMut<RoastCycle>,
@@ -208,6 +230,12 @@ fn drive_cycle(
             cur.apply(RoasterCommand::EmergencyStop);
         }
         Some(CycleAction::Next) => cycle.press_enter(),
+        Some(CycleAction::Skip(from)) => {
+            if from == cycle.phase && pace::is_wait(from) {
+                cycle.press_enter();
+            }
+        }
+        Some(CycleAction::Drop) => cycle.press_drop(),
         Some(CycleAction::Reset) => {
             // Nothing of the last batch is left: the machine is as at startup (gas and
             // airflow included) and the finished curve is gone.
@@ -217,8 +245,19 @@ fn drive_cycle(
             (cycle.gas, cycle.air) = (cur.gas, cur.air);
             cycle.auto_sent = (cur.gas, cur.air);
         }
+        None if quick.on(&settings) && !settings.paused => {
+            let speed = settings.speed;
+            cycle.step_paced(time.delta_secs().min(MAX_FRAME), |p| {
+                pace::pace(p, speed, true)
+            });
+        }
         None => cycle.step(settings.sim_dt(time.delta_secs())),
     }
+    let mut slow = *crack;
+    if let Some(speed) = slow.follow(&cycle, &settings, quick.0) {
+        settings.speed = speed;
+    }
+    crack.set_if_neq(slow);
     sent.extend(cycle.sync(&cur));
     if cycle.auto {
         let (gas, air) = cycle.auto_dials();
@@ -237,6 +276,13 @@ fn drive_cycle(
     }
 }
 
+/// The scripted tours that play the game.
+const TOURS: [&str; 3] = [
+    "COFFEEVISUAL_GAME_TOUR",
+    "COFFEEVISUAL_ROOM_SHOTS",
+    "COFFEEVISUAL_CUP_SHOTS",
+];
+
 pub struct CyclePlugin;
 
 impl Plugin for CyclePlugin {
@@ -245,10 +291,18 @@ impl Plugin for CyclePlugin {
         // Bench and record runs ignore the settings pop-up.
         let locked = std::env::var_os("COFFEEVISUAL_BENCH").is_some()
             || std::env::var_os("COFFEEVISUAL_RECORD").is_some();
+        let mut settings = Settings::new(bean_count(), locked);
+        if TOURS.iter().any(|v| std::env::var_os(v).is_some()) {
+            // Scripted tours keep the timings they were written with.
+            settings.quick_waits = false;
+            settings.slow_at_crack = false;
+        }
         app.init_resource::<RoastCycle>()
             .init_resource::<CurrentLot>()
             .init_resource::<CycleGate>()
-            .insert_resource(Settings::new(bean_count(), locked))
+            .init_resource::<QuickWaits>()
+            .init_resource::<CrackSlow>()
+            .insert_resource(settings)
             .init_resource::<BeanSettling>()
             .add_message::<CycleAction>()
             .add_message::<SettingsRequest>()
@@ -280,6 +334,12 @@ mod tests {
         assert_eq!(pick(&[Abort, Next]), Some(Abort));
         assert_eq!(pick(&[Next, Reset, Next]), Some(Reset));
         assert_eq!(pick(&[Next, Next]), Some(Next));
+        assert_eq!(pick(&[Next, Drop, Next]), Some(Drop));
+        assert_eq!(pick(&[Drop, Abort]), Some(Abort));
+        assert_eq!(
+            pick(&[Skip(RoastPhase::Cool), Next, Skip(RoastPhase::Cool)]),
+            Some(Next)
+        );
         assert_eq!(pick(&[]), None);
     }
 
