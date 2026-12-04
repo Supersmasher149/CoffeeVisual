@@ -166,6 +166,8 @@ fn the_whole_loop_through_the_room() {
     send(&mut app, RoomInput::EndDay);
     assert_eq!(camera(&app), at(Room));
 
+    // The cooling is long enough to look around in.
+    send(&mut app, SettingsRequest::QuickWaits(false));
     press(&mut app, GameCommand::Play);
     landed(&mut app);
     there_and_back(&mut app);

@@ -9,7 +9,9 @@ use super::help::{HelpBackdrop, HelpOpen};
 use super::progress::{IdleText, StripPanel, idle_message};
 use super::result::{AwayRoot, CardRoot};
 use super::room::{DayPanel, RoomSign};
+use super::speed::{SpeedButton, SpeedPanel};
 use super::stations::StationTab;
+use super::waiting::WaitPanel;
 use crate::game::bench::tests::at_the_bench;
 use crate::game::bench::{BenchDesk, BenchStep};
 use crate::game::day::{DayEntry, DayLog, EndDay, Outcome};
@@ -19,7 +21,8 @@ use crate::game::scenarios::scenarios;
 use crate::game::state::tests::{Rig, rigs};
 use crate::game::{Bags, COLOMBIA, CupAction, GameCommand, GameState, Stage};
 use crate::roaster::{
-    CameraMode, HeadlessTarget, Station, StationAccess, StationRequest, framing, smoke_app,
+    BeanSettling, CameraMode, HeadlessTarget, RoastCycle, Station, StationAccess, StationRequest,
+    framing, smoke_app,
 };
 use crate::scenery::extras::cup_at;
 use bevy::prelude::*;
@@ -591,6 +594,9 @@ fn the_day_summary_fits_at_every_point_of_the_game() {
     for size @ (w, h) in [(1280, 720), (1920, 1080)] {
         let mut app = app_at(w, h);
         app.world_mut().write_message(GameCommand::Play);
+        // The phases are looked at one by one: they must not run on meanwhile.
+        app.world_mut()
+            .write_message(crate::roaster::SettingsRequest::QuickWaits(false));
         frames(&mut app, 3);
         go(&mut app, Station::Room);
         go(&mut app, Station::Room);
@@ -695,6 +701,7 @@ fn left_panels(app: &mut App) -> Vec<(&'static str, Rect)> {
         }
     }
     add::<PanelRoot>(app, "game panel", &mut out);
+    add::<WaitPanel>(app, "wait panel", &mut out);
     add::<BenchRoot>(app, "bench panel", &mut out);
     add::<CupPanelRoot>(app, "cupping panel", &mut out);
     add::<AwayRoot>(app, "result panel", &mut out);
@@ -713,5 +720,131 @@ fn the_help_panel_fits() {
             r.min.y >= 0.0 && r.max.y <= h as f32 && r.height() > 100.0,
             "{r:?} at {w}x{h}"
         );
+    }
+}
+
+/// The Roast station with a batch on it, paused in each phase: the wait panel, the speed
+/// controls, the graph and the Drop button beside everything else there.
+#[test]
+fn the_skip_drop_and_speed_controls_fit_in_every_phase() {
+    use crate::roaster::{CycleAction, RoastPhase, SettingsRequest};
+    for size @ (w, h) in [(1280, 720), (1920, 1080)] {
+        let mut app = app_at(w, h);
+        app.world_mut().write_message(GameCommand::Play);
+        frames(&mut app, 3);
+        app.world_mut()
+            .write_message(GameCommand::ChooseLot(COLOMBIA));
+        frames(&mut app, 30);
+        let screen = Rect::new(0.0, 0.0, w as f32, h as f32);
+        for round in 0..6 {
+            let action = match app.world().resource::<RoastCycle>().phase {
+                RoastPhase::Roast => CycleAction::Drop,
+                _ => CycleAction::Next,
+            };
+            // (The pile may still be settling at first.)
+            if round > 0 {
+                for _ in 0..600 {
+                    if !app.world().resource::<BeanSettling>().0 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    app.update();
+                }
+                app.world_mut().write_message(action);
+                app.world_mut().write_message(SettingsRequest::Pause(true));
+                frames(&mut app, 20);
+            }
+            let phase = app.world().resource::<RoastCycle>().phase;
+            let what = &format!("{phase:?} at {w}x{h}");
+            let (strip, tabs) = strip_and_tabs(&mut app);
+            let hud = super::hud::panel_rect(Vec2::new(w as f32, h as f32));
+            let mut parts = vec![
+                ("strip", strip),
+                ("tabs", tabs),
+                ("bar", control_bar(&mut app)),
+                ("fps", fps_rect(&mut app)),
+                ("speed controls", only::<SpeedPanel>(&mut app)),
+                ("graph", hud),
+            ];
+            let left = left_panels(&mut app);
+            let waits = left.iter().filter(|(n, _)| *n == "wait panel").count();
+            assert_eq!(
+                waits == 1,
+                crate::roaster::pace::is_wait(phase),
+                "{what}: {left:?}"
+            );
+            parts.extend(left);
+            for (i, (name, r)) in parts.iter().enumerate() {
+                assert!(
+                    r.width() > 20.0 && screen.contains(r.min) && screen.contains(r.max),
+                    "{what}: {name} {r:?}"
+                );
+                apart(what, size, (name, *r), &parts[i + 1..]);
+            }
+            // What is written on them is inside them.
+            for root in [
+                app.world_mut()
+                    .query_filtered::<Entity, With<SpeedPanel>>()
+                    .single(app.world())
+                    .unwrap(),
+                app.world_mut()
+                    .query_filtered::<Entity, With<WaitPanel>>()
+                    .single(app.world())
+                    .unwrap(),
+            ] {
+                let r = rect_of(&mut app, root);
+                if r.width() > 1.0 {
+                    texts_fit(&mut app, root, r, what);
+                }
+            }
+            let buttons: Vec<Entity> = app
+                .world_mut()
+                .query_filtered::<Entity, With<SpeedButton>>()
+                .iter(app.world())
+                .collect();
+            assert_eq!(buttons.len(), 5);
+            let drop = app
+                .world_mut()
+                .query::<(Entity, &BarAction)>()
+                .iter(app.world())
+                .find(|(_, a)| **a == BarAction::Drop)
+                .unwrap()
+                .0;
+            let drop = rect_of(&mut app, drop);
+            assert!(drop.width() > 40.0 && screen.contains(drop.max), "{drop:?}");
+        }
+    }
+}
+
+/// A wait watched from the Room: the panel covers no sign and not the day summary.
+#[test]
+fn the_wait_panel_fits_in_the_room() {
+    use crate::roaster::{CycleAction, RoastPhase, SettingsRequest};
+    for size in [(1280, 720), (1920, 1080)] {
+        let mut app = app_at(size.0, size.1);
+        app.world_mut().write_message(GameCommand::Play);
+        frames(&mut app, 3);
+        app.world_mut()
+            .write_message(GameCommand::ChooseLot(COLOMBIA));
+        frames(&mut app, 30);
+        for _ in 0..600 {
+            if !app.world().resource::<BeanSettling>().0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.update();
+        }
+        app.world_mut().write_message(CycleAction::Next);
+        app.world_mut().write_message(SettingsRequest::Pause(true));
+        go(&mut app, Station::Room);
+        frames(&mut app, 30);
+        let phase = app.world().resource::<RoastCycle>().phase;
+        assert_eq!(phase, RoastPhase::Preheat);
+        assert!(
+            left_panels(&mut app)
+                .iter()
+                .any(|(n, _)| *n == "wait panel")
+        );
+        room_fits(&mut app, size, "a wait");
     }
 }

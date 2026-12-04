@@ -846,3 +846,6 @@ fn the_card_keys_headless() {
 
 #[path = "walk_room.rs"]
 mod room;
+
+#[path = "walk_waits.rs"]
+mod waits;
